@@ -594,7 +594,7 @@ class App:
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
         ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
                         ("/", "find (esc clears)")]),
-        ("views", [("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("y", "goals"), ("?", "these keys"), ("q", "quit")]),
+        ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("y", "goals"), ("?", "these keys"), ("q", "quit")]),
         ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
                          ("^3d ^2w", "in 3 days, 2 weeks"), ("^5/12 ^5/12/27", "day/month(/year)"),
                          ("^eom ^eoy ^eojul", "end of month / year"), ("15m 2h", "how long it takes"),
@@ -638,7 +638,7 @@ class App:
         for i in todo[:max(1, h - y - 3)]:
             hot = i["pri"] > 0
             put(y, left, "·", C["next"]); put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], C["now"] if hot else 0); y += 1
-        put(h - 1, 2, self.msg or "←→ day  ↑↓ week  [ ] month  t today  a add on this day  c/esc back", C["now"] if self.msg else C["dim"])
+        put(h - 1, 2, self.msg or "←→ day  ↑↓ week  [ ] month  g today  a add on this day  t home", C["now"] if self.msg else C["dim"])
         self.scr.refresh()
 
     def draw_week(self, h, w):
@@ -789,6 +789,9 @@ class App:
                 elif self.flt: self.flt = ""; self.commit(); self.move(0)
                 elif k == "q": return
             elif k == curses.KEY_RESIZE: pass
+            elif k == "t":                                 # home: the plain board, from anywhere
+                self.focus = self.cal = self.gview = False; self.wk = None
+                if self.flt: self.flt = ""; self.commit(); self.move(0)
             elif k == "?": self.help()
             elif k == "f": self.focus = not self.focus; self.cal = self.gview = False; self.wk = None
             elif k == "c": self.cal = not self.cal; self.focus = self.gview = False; self.wk = None
@@ -810,7 +813,7 @@ class App:
                 elif k in ("[", curses.KEY_PPAGE, curses.KEY_BTAB):
                     prv = (d.replace(day=1) - timedelta(1)).replace(day=1)
                     self.day = prv.replace(day=min(d.day, calendar.monthrange(prv.year, prv.month)[1]))
-                elif k in ("t", "g", curses.KEY_HOME): self.day = date.today()
+                elif k in ("g", curses.KEY_HOME): self.day = date.today()
                 elif k in ("a", "o"):
                     t = self.prompt(f"add for {d.isoformat()}  ", show=True)
                     if t and t.strip():
