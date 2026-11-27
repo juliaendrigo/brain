@@ -472,7 +472,8 @@ class App:
 
     def key(self):
         """get_wch, but also understands raw arrow/page sequences terminals sometimes send undecoded."""
-        k = self.scr.get_wch()
+        try: k = self.scr.get_wch()
+        except curses.error: return None                  # focus mode's once-a-second tick
         if isinstance(k, int):                            # curses decoded it: catch ⌥↑ ⌥↓
             name = curses.keyname(k)
             moves = {b"kUP3": "MOVE_UP", b"kDN3": "MOVE_DOWN", b"kLFT3": "MOVE_LEFT", b"kRIT3": "MOVE_RIGHT"}
@@ -574,7 +575,10 @@ class App:
         self.snap()
         was_done = it["state"] == "done"
         if st == "done": it["done_at"] = time.time()
+        was_now = it["state"] == "now"
         it["state"] = st if it["state"] != st else "open"
+        if it["state"] == "now" and not was_now: it["now_at"] = time.time()   # the focus timer starts
+        elif it["state"] != "now": it.pop("now_at", None)
         if it["state"] == "done" and it.get("every"):        # a repeat: the next one appears
             base = date.fromisoformat(it["due"]) if it.get("due") else date.today()
             nxt = {"id": uuid.uuid4().hex[:8], "created": time.time(), "state": "open", "text": it["text"],
@@ -622,7 +626,18 @@ class App:
                 line = "● " + i["text"]; x = mid(line)
                 put(y, x, "● ", C["now"]); put(y, x + 2, i["text"], curses.A_BOLD)
                 hn = hint(i, "now")
-                if hn: self.put_hint(put, y + 1, mid(hn), hn, C["dim"])
+                if i["state"] == "now":                    # how long you've been on it
+                    if not i.get("now_at"): i["now_at"] = time.time(); save(self.items)
+                    secs = int(time.time() - i["now_at"]); hh, mm, ss = secs // 3600, secs // 60 % 60, secs % 60
+                    clock = f"{hh}:{mm:02d}:{ss:02d}" if hh else f"{mm}:{ss:02d}"
+                    est = i.get("est")
+                    over = est and secs > est * 60
+                    tm = clock + (f" / {est}m" if est and est < 60 else f" / {est / 60:g}h" if est else "")
+                    hn = "  ".join(b for b in hn.split("  ") if not (est and b in (f"{est}m", f"{est // 60}h")))
+                    full = tm + ("  " + hn if hn else ""); x = mid(full)
+                    put(y + 1, x, tm, C["blocked"] if over else C["now"])
+                    if hn: self.put_hint(put, y + 1, x + len(tm) + 2, hn, C["dim"])
+                elif hn: self.put_hint(put, y + 1, mid(hn), hn, C["dim"])
                 y += 3
             put(h - 2, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
             put(h - 1, 2, "⏎ finish the top one  f/esc back", C["dim"]); s.refresh(); return
@@ -883,6 +898,7 @@ class App:
     def help(self):
         """The keys, grouped by what you're doing: columns side by side, more pages if they don't fit."""
         s, C = self.scr, self.C; h, w = s.getmaxyx()
+        s.timeout(-1)                                      # wait for a key, even if opened from focus
         def put(y, x, t, a=0):
             if 0 <= y < h - 1 and x < w - 1: s.addnstr(y, x, t, w - x - 1, a)
         cols, col, used = [], [], 0
@@ -926,6 +942,7 @@ class App:
         self.commit(); self.move(0)
         while True:
             self.draw(); self.msg = ""
+            self.scr.timeout(1000 if self.focus else -1)  # focus: redraw every second for the timer
             k = self.key()
             if k is None: continue
             if self.grab and self.grab_keys(k): continue   # moving a to-do: arrows move it, any other key puts it down

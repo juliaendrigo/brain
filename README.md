@@ -37,7 +37,7 @@ That's it. Type `t` and press Enter.
 | `c` | calendar (`m` then arrows moves the day's to-do by day / week; `tab` picks which) |
 | `w` | look back at the week: what you finished, day by day |
 | `t` | home: back to the board from anywhere |
-| `f` | focus mode: just what you're working on |
+| `f` | focus mode: just what you're working on, with a timer for each (red once it runs past its `15m` / `1h` estimate) |
 | `?` | all the keys |
 | `q` | quit |
 
