@@ -16,11 +16,15 @@ Quick-add syntax (anywhere in the text):
   +now              straight into Now (max 3)
 
   t week            what you finished this week (t week 1: last week)
+  t goals           your goals, and the to-dos moving each one
+
+Goals: press y. Each goal has a tag; every to-do with that tag counts towards it.
 """
 import calendar, collections, curses, json, os, re, sys, time, uuid, zlib
 from datetime import date, timedelta
 
 DB = os.path.expanduser("~/.local/share/brain/todos.json")
+GOALS = os.path.join(os.path.dirname(DB), "goals.json")
 NOW_CAP = 3
 ITALIC = getattr(curses, "A_ITALIC", 0)
 
@@ -58,6 +62,36 @@ def save(items):
     with open(tmp, "w") as f:
         json.dump(items, f, indent=1)
     os.replace(tmp, DB)
+
+
+def load_goals():
+    try:
+        with open(GOALS) as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return []
+
+def save_goals(goals):
+    os.makedirs(os.path.dirname(GOALS), exist_ok=True)
+    with open(GOALS + ".tmp", "w") as f:
+        json.dump(goals, f, indent=1, ensure_ascii=False)
+    os.replace(GOALS + ".tmp", GOALS)
+
+def parse_goal(text):
+    """'walk the camino @camino' → name and tag (no tag: the first word becomes it)."""
+    words = text.split()
+    tags = [w[1:].lower() for w in words if w.startswith("@") and len(w) > 1]
+    name = " ".join(w for w in words if not w.startswith("@"))
+    tag = tags[0] if tags else re.sub(r"[^a-z0-9]", "", (name.split() or ["goal"])[0].lower()) or "goal"
+    return {"name": name, "tag": tag}
+
+def goal_stats(items, g):
+    """Open to-dos (most pressing first), how many done, and days since the last one was done."""
+    mine = [i for i in items if g["tag"] in i["tags"]]
+    opened = sorted((i for i in mine if i["state"] != "done"), key=lambda i: -score(i))
+    done = [i for i in mine if i["state"] == "done"]
+    last = max((i.get("done_at", 0) for i in done), default=None)
+    return opened, len(done), (int((time.time() - last) // 86400) if last else None)
 
 
 # ── the brain ─────────────────────────────────────────────────────────
@@ -240,7 +274,7 @@ def hint(it, sec):
     return "  ".join(bits)
 
 
-def week_lines(items, back=0):
+def week_lines(items, back=0, goals=()):
     """The look-back for one week (back=0 this week, 1 last week…): lines of (text, kind) parts."""
     end = date.today() - timedelta(7 * back); start = end - timedelta(6)
     lo, hi = time.mktime(start.timetuple()), time.mktime((end + timedelta(1)).timetuple())
@@ -255,6 +289,8 @@ def week_lines(items, back=0):
         row = []
         for t, n in tags: row += [("@" + t, "tag"), (f" {n}   ", "dim")]
         L.append(row)
+    moved = [g["name"] for g in goals if any(g["tag"] in i["tags"] for i in done)]
+    if moved: L.append([("goals moved: ", "dim"), (" · ".join(moved), "done")])
     if not done:
         L += [[], [("nothing finished. some weeks are like that.", "dim")]]
     day = None
@@ -288,6 +324,7 @@ class App:
         self.cur, self.top, self.flt, self.msg = 0, 0, "", ""
         self.undo, self.redo = [], []                         # snapshots: back / forward
         self.focus, self.wk = False, None                  # wk: which week the look-back shows
+        self.goals, self.gview, self.gcur, self.gdel = load_goals(), False, 0, None
         self.cal, self.day = False, date.today()
         self.quote = QUOTES[date.today().toordinal() % len(QUOTES)]
         _cursor(0); curses.use_default_colors()
@@ -494,6 +531,7 @@ class App:
 
         if self.cal: return self.draw_cal(put, h, w)
         if self.wk is not None: return self.draw_week(h, w)
+        if self.gview: return self.draw_goals(h, w)
 
         if self.focus:
             nows = [i for i in self.items if i["state"] == "now"] or \
@@ -545,7 +583,7 @@ class App:
             y = self.logo(max(2, (h - 2 - block) // 2), "brain")
             for line in ("empty. press a to add, or enjoy it.", self.quote):
                 put(y, max(2, (w - len(line)) // 2), line, C["dim"] | (ITALIC if line == self.quote else 0)); y += 2
-        foot = self.msg or "a add  ⏎ done  → working  e edit  / find  w week  ? all keys"
+        foot = self.msg or "a add  ⏎ done  → working  e edit  / find  w week  y goals  ? all keys"
         put(h - 1, 2, foot, C["now"] if self.msg else C["dim"])
         s.refresh()
 
@@ -556,7 +594,7 @@ class App:
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
         ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
                         ("/", "find (esc clears)")]),
-        ("views", [("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("?", "these keys"), ("q", "quit")]),
+        ("views", [("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("y", "goals"), ("?", "these keys"), ("q", "quit")]),
         ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
                          ("^3d ^2w", "in 3 days, 2 weeks"), ("^5/12 ^5/12/27", "day/month(/year)"),
                          ("^eom ^eoy ^eojul", "end of month / year"), ("15m 2h", "how long it takes"),
@@ -605,12 +643,86 @@ class App:
 
     def draw_week(self, h, w):
         """The look-back: what got done, day by day."""
-        lines = week_lines(self.items, self.wk)
+        lines = week_lines(self.items, self.wk, self.goals)
         for y, row in enumerate(lines[:h - 4], 2):
             self.put_parts(y, 4, row, w)
         if len(lines) > h - 4: self.scr.addnstr(h - 2, 4, f"… {len(lines) - (h - 4)} more lines", w - 5, self.C["dim"])
         self.scr.addnstr(h - 1, 2, self.msg or "← older  → newer  w/esc back", w - 3, self.C["now"] if self.msg else self.C["dim"])
         self.scr.refresh()
+
+    def draw_goals(self, h, w):
+        """Each goal, its tag, how it's moving, and the next few to-dos for it."""
+        s, C = self.scr, self.C
+        put = lambda y, x, t, a=0: s.addnstr(y, x, t, max(0, w - x - 1), a) if 2 <= y < h - 1 else None
+        if not self.goals:
+            for n, line in enumerate(("no goals yet.", "", "n  add one, with a tag:  run a marathon @marathon",
+                                      "   every to-do tagged @marathon then counts towards it.")):
+                put(4 + n, 4, line, C["dim"])
+            put(h - 1, 2, self.msg or "n new goal  y/esc back", C["now"] if self.msg else C["dim"]); s.refresh(); return
+        self.gcur = max(0, min(self.gcur, len(self.goals) - 1))
+        rows = []                                          # (goal index, kind, data)
+        for n, g in enumerate(self.goals):
+            opened, done, last = goal_stats(self.items, g)
+            rows.append((n, "goal", (g, opened, done, last)))
+            for i in opened[:3]: rows.append((n, "todo", i))
+            rows.append((n, "gap", None))
+        view = h - 4
+        first = next(k for k, r in enumerate(rows) if r[0] == self.gcur)
+        last_row = max(k for k, r in enumerate(rows) if r[0] == self.gcur)
+        top = getattr(self, "gtop", 0)
+        if first < top: top = first
+        if last_row >= top + view: top = min(first, last_row - view + 1)
+        self.gtop = top
+        y = 2
+        for n, kind, data in rows[top:top + view]:
+            if kind == "goal":
+                g, opened, done, last = data
+                on = n == self.gcur
+                moving = last is not None and last <= 30
+                mark, attr = ("●", C["done"]) if moving else ("●", C["next"]) if opened else ("○", C["dim"])
+                put(y, 2, "▍" if on else " ", C["accent"]); put(y, 4, mark, attr)
+                put(y, 6, g["name"], curses.A_BOLD if on else 0)
+                info = f"{len(opened)} open · {done} done" + (f" · last {last}d ago" if last is not None else "")
+                if not opened and not done: info = "nothing on it yet"
+                tag = "@" + g["tag"]
+                x = max(8 + len(g["name"]), w - len(info) - len(tag) - 5)
+                put(y, x, tag, self.tag_attr(g["tag"])); put(y, x + len(tag) + 2, info, C["dim"])
+            elif kind == "todo":
+                put(y, 8, "· ", C["next"]); put(y, 10, data["text"], C["dim"])
+                hn = hint(data, section(data)).replace("@" + self.goals[n]["tag"], "").strip()
+                if hn and 12 + len(data["text"]) + len(hn) < w: put(y, w - len(hn) - 3, hn, C["dim"])
+            y += 1
+        foot = "a add a to-do  ⏎ its to-dos  n new goal  e edit  x remove  esc back"
+        put(h - 1, 2, self.msg or foot, C["now"] if self.msg else C["dim"]); s.addnstr(h - 1, 2, self.msg or foot, w - 3, C["now"] if self.msg else C["dim"])
+        s.refresh()
+
+    def goal_keys(self, k):
+        g = self.goals[self.gcur] if self.goals else None
+        if k != "x": self.gdel = None
+        if k in ("j", curses.KEY_DOWN): self.gcur = min(len(self.goals) - 1, self.gcur + 1)
+        elif k in ("k", curses.KEY_UP): self.gcur = max(0, self.gcur - 1)
+        elif k == "n":
+            t = self.prompt("new goal  ", "")
+            if t and t.strip():
+                ng = parse_goal(t); ng["id"], ng["created"] = uuid.uuid4().hex[:8], time.time()
+                self.goals.append(ng); save_goals(self.goals); self.gcur = len(self.goals) - 1
+                self.msg = f"to-dos tagged @{ng['tag']} now count towards it."
+        elif not g: return
+        elif k in ("a", "o"):
+            t = self.prompt(f"add for “{g['name'][:30]}”  ", f"@{g['tag']} ", show=True)
+            if t and t.strip():
+                new = parse(t)
+                if g["tag"] not in new["tags"]: new["tags"].append(g["tag"])
+                self.snap(); self.items.append(new); self.commit()
+        elif k == "e":
+            t = self.prompt("edit goal  ", f"{g['name']} @{g['tag']}")
+            if t and t.strip(): g.update(parse_goal(t)); save_goals(self.goals)
+        elif k in ("x", "\x7f", "\b", curses.KEY_BACKSPACE, curses.KEY_DC):
+            if self.gdel != g["id"]: self.gdel = g["id"]; self.msg = "press x again to remove this goal (its to-dos stay)."
+            else:
+                self.goals.remove(g); save_goals(self.goals); self.gdel = None; self.msg = "goal removed."
+        elif k in ("\n", "\r", curses.KEY_ENTER):        # the board, showing only this goal's to-dos
+            self.gview = False; self.flt = g["tag"]; self.commit(); self.cur = 0; self.move(0)
 
     def logo(self, top, label=None, art=LOGO):
         """Draw the brain centred at row `top`; returns the row below it, or `top` if it doesn't fit."""
@@ -653,10 +765,11 @@ class App:
                 for name, rows in groups:
                     put(y, x, name, C["pink"] | curses.A_BOLD); y += 1
                     for keys, what in rows:
-                        put(y, x, keys, curses.A_BOLD); put(y, x + kw, what, C["dim"]); y += 1
+                        put(y, x, keys); put(y, x + kw, what, C["dim"]); y += 1
                     y += 1
-            aw = max(len(l) for l in LOGO); lx = page[-1][2] + dict((id(c), cw) for c, (_, cw) in zip(cols, widths))[id(page[-1][0])]
-            if n == len(pages) - 1 and lx + aw < w - 2 and h > len(LOGO) + 6:   # room on the right: the brain
+            aw = max(len(l) for l in LOGO); lx = w - aw - 3          # the brain against the right edge, as before
+            end = page[-1][2] + dict((id(c), cw) for c, (_, cw) in zip(cols, widths))[id(page[-1][0])] - 4
+            if n == len(pages) - 1 and lx >= end + 2 and h > len(LOGO) + 6:
                 for k, line in enumerate(LOGO): put(3 + k, lx, line, C["pink"])
             last = n == len(pages) - 1
             s.addnstr(h - 1, 3, "any key to go back" if last else "any key for more  ·  esc back", max(0, w - 4), C["dim"])
@@ -669,16 +782,19 @@ class App:
             self.draw(); self.msg = ""
             k = self.key(); it = self.sel(); page = max(1, self.scr.getmaxyx()[0] - 6)
             if k in ("q", "\x1b"):
-                if self.wk is not None: self.wk = None
+                if self.gview: self.gview = False
+                elif self.wk is not None: self.wk = None
                 elif self.focus: self.focus = False
                 elif self.cal: self.cal = False
                 elif self.flt: self.flt = ""; self.commit(); self.move(0)
                 elif k == "q": return
             elif k == curses.KEY_RESIZE: pass
             elif k == "?": self.help()
-            elif k == "f": self.focus = not self.focus; self.cal = False; self.wk = None
-            elif k == "c": self.cal = not self.cal; self.focus = False; self.wk = None
-            elif k == "w": self.wk = None if self.wk is not None else 0; self.focus = self.cal = False
+            elif k == "f": self.focus = not self.focus; self.cal = self.gview = False; self.wk = None
+            elif k == "c": self.cal = not self.cal; self.focus = self.gview = False; self.wk = None
+            elif k == "w": self.wk = None if self.wk is not None else 0; self.focus = self.cal = self.gview = False
+            elif k == "y": self.gview = not self.gview; self.focus = self.cal = False; self.wk = None
+            elif self.gview: self.goal_keys(k)
             elif self.wk is not None:
                 if k in (curses.KEY_LEFT, "h", "["): self.wk += 1
                 elif k in (curses.KEY_RIGHT, "l", "]"): self.wk = max(0, self.wk - 1)
@@ -784,8 +900,17 @@ def main():
         print_board(load())
     elif args[0] == "week" and len(args) <= 2 and (len(args) == 1 or args[1].isdigit()):
         print()
-        for row in week_lines(load(), int(args[1]) if len(args) > 1 else 0):
+        for row in week_lines(load(), int(args[1]) if len(args) > 1 else 0, load_goals()):
             print("  " + "".join(t for t, _ in row))
+        print()
+    elif args == ["goals"]:
+        items, goals = load(), load_goals()
+        if not goals: print("\n  no goals yet. open t and press y, then n to add one.\n")
+        for g in goals:
+            opened, done, last = goal_stats(items, g)
+            print(f"\n  {g['name']}  @{g['tag']}  ({len(opened)} open, {done} done"
+                  + (f", last {last}d ago)" if last is not None else ")"))
+            for i in opened[:3]: print(f"      · {i['text']}")
         print()
     elif args[0] in ("-h", "--help", "help"):
         print(__doc__.strip())
