@@ -62,11 +62,11 @@ def brain_frame(f):
 
 BRAIN_FRAMES = [brain_frame(f) for f in range(10)]       # a 10-second loop
 
-def logo_with(text, row=3, base=None):
+def logo_with(text, row=3, base=None, nudge=0):
     """The brain with `text` in its middle row; the dots just around it thinned so it reads (like LOGO_WORD)."""
     base = base or LOGO
     W = max(len(l) for l in base); lines = [list(l.ljust(W, "\u2800")) for l in base]
-    c0 = (W - len(text)) // 2; lo, hi = max(0, c0 - 1), min(W, c0 + len(text) + 1)
+    c0 = (W - len(text)) // 2 + nudge; lo, hi = max(0, c0 - 1), min(W, c0 + len(text) + 1)
     def keep(ch, bits): o = ord(ch) - 0x2800; return chr(0x2800 + (o & bits)) if 0 <= o < 256 else ch
     for c in range(lo, hi):
         lines[row][c] = "\u2800"
@@ -840,7 +840,7 @@ class App:
         if t is not None:                                  # the stopwatch, inside the brain
             tx = clock(t); attr = (C["now"] if self.sw_on else C["dim"]) | curses.A_BOLD
             frame = BRAIN_FRAMES[int(t) % 10]              # a new frame each second (frozen while paused)
-            drawn = self.logo(top, art=logo_with(tx, base=frame), word=tx, word_attr=attr) if h - 3 >= need + 2 else top
+            drawn = self.logo(top, art=logo_with(tx, base=frame, nudge=1), word=tx, word_attr=attr) if h - 3 >= need + 2 else top
             if drawn == top:                               # no room for the brain: just the time
                 put(top, max(2, (w - len(tx)) // 2), tx, attr); y = top + 2
             else: y = drawn + 1
