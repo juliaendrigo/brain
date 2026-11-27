@@ -18,7 +18,7 @@ Quick-add syntax (anywhere in the text):
   t week            what you finished this week (t week 1: last week)
   t goals           your goals, and the to-dos moving each one
 
-Goals: press y. Each goal has a tag; every to-do with that tag counts towards it.
+Goals: press g. Each goal has a tag; every to-do with that tag counts towards it.
 The board's keys work on goals too: a adds a goal, A adds a to-do inside it, e, ⌫, ⌥↑↓, u.
 """
 import calendar, collections, curses, json, os, re, sys, time, uuid, zlib
@@ -586,18 +586,18 @@ class App:
             y = self.logo(max(2, (h - 2 - block) // 2), "brain")
             for line in ("empty. press a to add, or enjoy it.", self.quote):
                 put(y, max(2, (w - len(line)) // 2), line, C["dim"] | (ITALIC if line == self.quote else 0)); y += 2
-        foot = self.msg or "a add  ⏎ done  → working  e edit  / find  w week  y goals  ? all keys"
+        foot = self.msg or "a add  ⏎ done  → working  e edit  / find  w week  g goals  ? all keys"
         put(h - 1, 2, foot, C["now"] if self.msg else C["dim"])
         s.refresh()
 
     KEYS = [                                              # (group, [(keys, what)])
         ("move", [("↑ ↓  j k", "up / down"), ("⌥↑ ⌥↓", "move the to-do itself"), ("PgUp PgDn", "page"),
-                  ("g G", "top / bottom"), ("] [", "next / previous section")]),
+                  ("Home End", "top / bottom"), ("] [", "next / previous section")]),
         ("change", [("⏎  space", "done (again to undo)"), ("→  n", "into working (max 3)"), ("←", "back to the pile"),
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
         ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
                         ("/", "find (esc clears)")]),
-        ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("y", "goals (same keys: a A e ⌫ ⌥↑↓ u)"), ("?", "these keys"), ("q", "quit")]),
+        ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("g", "goals (same keys: a A e ⌫ ⌥↑↓ u)"), ("?", "these keys"), ("q", "quit")]),
         ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
                          ("^3d ^2w", "in 3 days, 2 weeks"), ("^5/12 ^5/12/27", "day/month(/year)"),
                          ("^eom ^eoy ^eojul", "end of month / year"), ("15m 2h", "how long it takes"),
@@ -642,7 +642,7 @@ class App:
         for i in todo[:max(1, h - y - 3)]:
             hot = i["pri"] > 0
             put(y, left, "·", C["next"]); put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], C["now"] if hot else 0); y += 1
-        put(h - 1, 2, self.msg or "←→ day  ↑↓ week  [ ] month  g today  a add on this day  t home", C["now"] if self.msg else C["dim"])
+        put(h - 1, 2, self.msg or "←→ day  ↑↓ week  [ ] month  . today  a add on this day  t home", C["now"] if self.msg else C["dim"])
         self.scr.refresh()
 
     def draw_week(self, h, w):
@@ -708,8 +708,8 @@ class App:
         elif k in ("k", curses.KEY_UP, "\x10"): self.gcur = max(0, self.gcur - 1)
         elif k in (curses.KEY_NPAGE, "\x04"): self.gcur = min(last, self.gcur + page)
         elif k in (curses.KEY_PPAGE, "\x15"): self.gcur = max(0, self.gcur - page)
-        elif k in ("g", curses.KEY_HOME): self.gcur = 0
-        elif k in ("G", curses.KEY_END): self.gcur = max(0, last)
+        elif k == curses.KEY_HOME: self.gcur = 0
+        elif k == curses.KEY_END: self.gcur = max(0, last)
         elif k == "u": self.step(True)
         elif k in ("r", "\x12"): self.step(False)
         elif k in ("a", "o"):
@@ -811,7 +811,7 @@ class App:
             elif k == "f": self.focus = not self.focus; self.cal = self.gview = False; self.wk = None
             elif k == "c": self.cal = not self.cal; self.focus = self.gview = False; self.wk = None
             elif k == "w": self.wk = None if self.wk is not None else 0; self.focus = self.cal = self.gview = False
-            elif k == "y": self.gview = not self.gview; self.focus = self.cal = False; self.wk = None
+            elif k == "g": self.gview = not self.gview; self.focus = self.cal = False; self.wk = None
             elif self.gview: self.goal_keys(k)
             elif self.wk is not None:
                 if k in (curses.KEY_LEFT, "h", "["): self.wk += 1
@@ -828,7 +828,7 @@ class App:
                 elif k in ("[", curses.KEY_PPAGE, curses.KEY_BTAB):
                     prv = (d.replace(day=1) - timedelta(1)).replace(day=1)
                     self.day = prv.replace(day=min(d.day, calendar.monthrange(prv.year, prv.month)[1]))
-                elif k in ("g", curses.KEY_HOME): self.day = date.today()
+                elif k in (".", curses.KEY_HOME): self.day = date.today()
                 elif k in ("a", "o"):
                     t = self.prompt(f"add for {d.isoformat()}  ", show=True)
                     if t and t.strip():
@@ -846,8 +846,8 @@ class App:
             elif k in ("k", curses.KEY_UP, "\x10"): self.move(-1)
             elif k in (curses.KEY_NPAGE, "\x04"): self.move(page)
             elif k in (curses.KEY_PPAGE, "\x15"): self.move(-page)
-            elif k in ("g", curses.KEY_HOME): self.cur = 0; self.move(0)
-            elif k in ("G", curses.KEY_END): self.cur = len(self.rows); self.move(len(self.rows))
+            elif k == curses.KEY_HOME: self.cur = 0; self.move(0)
+            elif k == curses.KEY_END: self.cur = len(self.rows); self.move(len(self.rows))
             elif k == "]": self.jump(1)
             elif k == "[": self.jump(-1)
             elif k in ("a", "o", "A", "O"):
@@ -923,7 +923,7 @@ def main():
         print()
     elif args == ["goals"]:
         items, goals = load(), load_goals()
-        if not goals: print("\n  no goals yet. open t and press y, then a to add one.\n")
+        if not goals: print("\n  no goals yet. open t and press g, then a to add one.\n")
         for g in goals:
             opened, done, last = goal_stats(items, g)
             print(f"\n  {g['name']}  @{g['tag']}  ({len(opened)} open, {done} done"

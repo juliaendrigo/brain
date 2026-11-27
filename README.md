@@ -35,7 +35,7 @@ That's it. Type `t` and press Enter.
 | `/` | search |
 | `c` | calendar |
 | `w` | look back at the week: what you finished, day by day |
-| `y` | goals: the bigger things you're working towards, and the to-dos moving each one |
+| `g` | goals: the bigger things you're working towards, and the to-dos moving each one |
 | `t` | home: back to the board from anywhere |
 | `f` | focus mode: just what you're working on |
 | `?` | all the keys |
@@ -66,7 +66,7 @@ print the list with `t ls`, and see your week with `t week` (`t week 1` for last
 
 ### Goals
 
-Press `y`, then `a` to add a goal with a tag, e.g. `run a marathon @marathon`.
+Press `g`, then `a` to add a goal with a tag, e.g. `run a marathon @marathon`.
 Every to-do tagged `@marathon` then counts towards it. The goals page shows how
 many are open and done, when you last moved it, and the next few to-dos.
 The same keys as the board work here: `A` adds a to-do inside the selected goal,
