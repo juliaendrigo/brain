@@ -56,8 +56,9 @@ def logo_with(text, row=3):
     return ["".join(l).rstrip("\u2800") for l in lines]
 
 def clock(secs):
+    """00:02, 12:34, 1:02:03: always an odd width, so it sits exactly in the middle of the brain."""
     secs = int(secs); hh, mm, ss = secs // 3600, secs // 60 % 60, secs % 60
-    return f"{hh}:{mm:02d}:{ss:02d}" if hh else f"{mm}:{ss:02d}"
+    return f"{hh}:{mm:02d}:{ss:02d}" if hh else f"{mm:02d}:{ss:02d}"
 
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
@@ -808,7 +809,7 @@ class App:
         return nows or [i for i in rows if section(i) == "next"][:1]
 
     def draw_focus(self, put, h, w):
-        """Just what you're working on, each with a timer. The pink bar marks the selected one; keys act on it."""
+        """Just what you're working on. The pink bar marks the selected one; keys act on it. s: stopwatch."""
         C, s = self.C, self.scr
         nows = self.focus_list()
         self.fcur = max(0, min(getattr(self, "fcur", 0), len(nows) - 1))
@@ -831,13 +832,7 @@ class App:
             if n == self.fcur: put(y, x - 2, "▍", C["accent"])
             put(y, x, "● ", C["now"] if i["state"] == "now" else C["next"]); put(y, x + 2, i["text"], curses.A_BOLD)
             hn = hint(i, "now")
-            if i["state"] == "now":                       # how long you've been on it
-                i.setdefault("now_at", time.time())       # older to-dos: counted from now (not saved)
-                spent = clock(time.time() - i["now_at"])
-                full = spent + ("  " + hn if hn else ""); x = mid(full)
-                put(y + 1, x, spent, C["now"])
-                if hn: self.put_hint(put, y + 1, x + len(spent) + 2, hn, C["dim"])
-            elif hn: self.put_hint(put, y + 1, mid(hn), hn, C["dim"])
+            if hn: self.put_hint(put, y + 1, mid(hn), hn, C["dim"])
             y += 3
         put(h - 1, 2, self.msg or "↑↓ pick  ⏎ done  ← back to the pile  ⌥↑↓ order  s timer  esc back", C["accent"] if self.msg else C["dim"])
         s.refresh()
