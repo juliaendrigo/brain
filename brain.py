@@ -336,6 +336,7 @@ class App:
         self.focus, self.wk = False, None                  # wk: which week the look-back shows
         self.goals, self.gview, self.gcur = load_goals(), False, 0
         self.cpick = 0                                     # which of the calendar day's to-dos is picked
+        self.from_goal = None                              # set while looking at one goal's to-dos (← goes back)
         try:                                               # last time's undo history, if nothing changed since
             with open(HISTORY) as f: hist = json.load(f)
             if hist.get("now") == json.dumps([self.items, self.goals]):
@@ -623,7 +624,8 @@ class App:
             for line in ("empty. press a to add, or enjoy it.", "? for all the keys"):
                 put(y, max(2, (w - len(line)) // 2), line, C["dim"]); y += 1
             put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
-        foot = self.msg or "a add  ⏎ done  → working  e edit  / find  c cal  w week  g goals  ? all keys"
+        foot = self.msg or ("← goals  a add to it  ⏎ done  → working  h back to the pile  e edit  ? all keys" if self.from_goal
+                            else "a add  ⏎ done  → working  e edit  / find  c cal  w week  g goals  ? all keys")
         put(h - 1, 2, foot, C["now"] if self.msg else C["dim"])
         s.refresh()
 
@@ -809,7 +811,15 @@ class App:
         elif k in ("l", "n", curses.KEY_RIGHT):            # into it: the board, just its open to-dos
             if not goal_stats(self.items, g)[0]:
                 self.msg = f"nothing open for @{g['tag']}. A to add one."; return
-            self.gview = False; self.flt = "@" + g["tag"]; self.commit(); self.cur = 0; self.move(0)
+            self.gview = False; self.flt = "@" + g["tag"]; self.from_goal = g["id"]
+            self.commit(); self.cur = 0; self.move(0)
+
+    def back_to_goals(self):
+        """From one goal's to-dos back to the goals page, cursor on that goal."""
+        gid, self.from_goal = self.from_goal, None
+        self.flt = ""; self.commit(); self.gview = True
+        ids = [g["id"] for g in self.goal_order()]
+        if gid in ids: self.gcur = ids.index(gid)
 
     def day_todos(self, d):
         """The open to-dos due on day d, most pressing first (the list under the calendar)."""
@@ -881,16 +891,18 @@ class App:
                 elif self.wk is not None: self.wk = None
                 elif self.focus: self.focus = False
                 elif self.cal: self.cal = False
+                elif self.from_goal and not (self.focus or self.cal): self.back_to_goals()
                 elif self.flt: self.flt = ""; self.commit(); self.move(0)
             elif k == curses.KEY_RESIZE: pass
             elif k == "t":                                 # home: the plain board, from anywhere
-                self.focus = self.cal = self.gview = False; self.wk = None
+                self.focus = self.cal = self.gview = False; self.wk = None; self.from_goal = None
                 if self.flt: self.flt = ""; self.commit(); self.move(0)
             elif k == "?":
                 if self.help() == "q": return
             elif k == "f": self.focus = not self.focus; self.cal = self.gview = False; self.wk = None
             elif k == "c": self.cal = not self.cal; self.focus = self.gview = False; self.wk = None
             elif k == "w": self.wk = None if self.wk is not None else 0; self.focus = self.cal = self.gview = False
+            elif k == "g" and self.from_goal and not self.gview: self.back_to_goals(); self.focus = self.cal = False; self.wk = None
             elif k == "g": self.gview = not self.gview; self.focus = self.cal = False; self.wk = None
             elif self.gview: self.goal_keys(k)
             elif self.wk is not None:
@@ -947,7 +959,8 @@ class App:
             elif k in ("a", "o", "A", "O"):
                 under = it if k in "AO" else None
                 if k in "AO" and not under: continue
-                t = self.prompt(f"add inside “{under['text'][:30]}”  " if under else "add  ", show=True)
+                pre = self.flt + " " if self.from_goal and not under else ""        # in a goal: its tag already there
+                t = self.prompt(f"add inside “{under['text'][:30]}”  " if under else "add  ", pre, show=True)
                 if t and t.strip():
                     new = parse(t)
                     if new["state"] == "now" and sum(i["state"] == "now" for i in self.items) >= NOW_CAP:
@@ -957,13 +970,14 @@ class App:
                     self.cur = next((n for n, r in enumerate(self.rows) if r[0] == "i" and r[2] is new), self.cur)
             elif k == "/":
                 t = self.prompt("find  ", self.flt)
-                if t is not None: self.flt = t.lower().strip(); self.commit(); self.cur = 0; self.move(0)
+                if t is not None: self.flt = t.lower().strip(); self.from_goal = None; self.commit(); self.cur = 0; self.move(0)
             elif k == "u": self.step(True)
             elif k in ("r", "\x12"): self.step(False)
             elif it is None: continue
             elif k in (" ", "\n", "\r", curses.KEY_ENTER): self.set_state(it, "done")
             elif k in ("n", "l", curses.KEY_RIGHT):
                 if it["state"] != "now": self.set_state(it, "now")
+            elif k == curses.KEY_LEFT and self.from_goal: self.back_to_goals()   # ← out of a goal's to-dos
             elif k in ("h", curses.KEY_LEFT):
                 if it["state"] != "open": self.set_state(it, it["state"])   # toggling back = open
             elif k == "b": self.set_state(it, "blocked")
