@@ -1265,7 +1265,8 @@ class App:
         if name is None: return
         if name.strip(): cfg["name"] = self.name = name.strip()
         save_config(cfg)
-        first = ask("what's the first thing on your to-do list?", "e.g.  call mum ^fri @family   ·   ⏎ to skip  ·  esc to leave",
+        first = ask(f"what's the first thing on your to-do list, {cfg['name']}?" if cfg.get("name")
+                    else "what's the first thing on your to-do list?", "e.g.  call mum ^fri @family   ·   ⏎ to skip  ·  esc to leave",
                     note=("say when with ^   ^today  ^tom  ^fri  ^3d  ^5/12",
                           "tag it with @     @work  @home  @family"), live=True, longest=60)
         if first is None: return
