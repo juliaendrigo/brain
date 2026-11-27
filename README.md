@@ -42,13 +42,13 @@ That's it. Type `t` and press Enter.
 | `?` | all the keys |
 | `q` | quit |
 
-### Option + arrows in Terminal.app
+### If Shift + arrows don't move things
 
-Terminal.app doesn't pass Option + arrows to programs by default. To turn it on:
-Terminal → Settings → Profiles → Keyboard, click `+`, choose **Cursor Up** with the
-**Option** modifier, set the action to **Send Text** and type `\033[1;3A`. Do the same for
-**Cursor Down** with `\033[1;3B` (and Left / Right with `\033[1;3D` / `\033[1;3C` for the calendar).
-`m` works without any of this.
+Most terminals send Shift + arrows to programs as they are. If yours doesn't (nothing
+moves when you press `⇧↑`), set it once. In Terminal.app: Terminal → Settings → Profiles →
+Keyboard, click `+`, pick **Cursor Up** with the **Shift** modifier, set the action to
+**Send Text** and type `\033[1;2A`. Same for **Cursor Down** `\033[1;2B`, **Cursor Left**
+`\033[1;2D` and **Cursor Right** `\033[1;2C`. `m` then the arrows works without any setup.
 
 ### Shortcuts when adding
 
