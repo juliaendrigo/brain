@@ -1136,13 +1136,12 @@ class App:
         for n in range(1, 6):                              # "brain" types in under it
             s.addnstr(top + len(LOGO) + 1, (w - 5) // 2, "brain"[:n], 5, C["pink"] | curses.A_BOLD); s.refresh()
             if not skip and wait(0.06) is not None: skip = True
-        for f in (3, 6, 0):                                # a little twinkle, then it settles
+        for f in (3, 6, 1, 8, 4, 0):                       # a little twinkle, then it settles
             paint(BRAIN_FRAMES[f]); s.refresh()
-            if not skip and wait(0.16) is not None: skip = True
+            if not skip and wait(0.18) is not None: skip = True
         # 2. what brain is, typed out
         y = top + len(LOGO) + 4
         lines = [("a calm to-do list for your terminal.", 0),
-                 ("add things, work on up to three, and let the rest sit idle until they're due.", C["dim"]),
                  ("dates, repeats, a calendar, and a focus mode with a timer in the brain.", C["dim"])]
         for k, (line, attr) in enumerate(lines):
             for n in range(1, len(line) + 1):
