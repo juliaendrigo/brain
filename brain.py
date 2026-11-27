@@ -1032,7 +1032,7 @@ class App:
             if n == self.cpick and len(todo) > 1: put(y, left - 2, "▍", C["accent"])
             put(y, left, "·", C["next"])
             put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], (C["pri"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
-        foot = "⌥ + arrows move  tab pick  [ ] month  t home  f focus  w week  ? keys"
+        foot = "←→↑↓ day  ⌥←→↑↓ move  tab pick  [ ] month  t home  f focus  w week  ? keys"
         put(h - 1, 2, self.msg or foot, C["accent"] if self.msg else C["dim"])
         self.scr.refresh()
 
