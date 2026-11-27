@@ -30,6 +30,7 @@ GOALS_ON = False
 HISTORY = os.path.join(os.path.dirname(DB), "history.json")    # undo / redo, kept between runs
 BACKUPS = os.path.join(os.path.dirname(DB), "backups")          # one copy per day, the last 7 kept
 NOW_CAP = 3
+MIN_W, MIN_H, CAL_H = 44, 10, 16                          # smaller than this: "make the window a bit bigger"
 ITALIC = getattr(curses, "A_ITALIC", 0)
 
 def _cursor(v):
@@ -547,6 +548,7 @@ class App:
     def prompt(self, label, init="", show=False):
         """One-line editor: arrows, Home/End, ^A ^E ^U ^K ^W, Tab completes @tags."""
         h, w = self.scr.getmaxyx(); buf, pos = init, len(init)
+        if w < MIN_W or h < MIN_H: self.too_small(); return None
         tags = sorted({t for i in self.items for t in i["tags"]})
         _cursor(1)
         while True:
@@ -708,7 +710,21 @@ class App:
                 if up.get("state") == "done": up["state"] = "open"; up.pop("done_at", None)
         self.commit(); self.find(it["id"])
 
+    def too_small(self, taller=False):
+        """Instead of a cramped (or crashing) page, a calm note until the window is big enough."""
+        s = self.scr; h, w = s.getmaxyx(); s.erase()
+        msg = "make the window a bit taller" if taller else "make the window a bit bigger"
+        try: s.addnstr(h // 2, max(0, (w - len(msg)) // 2), msg, max(0, w - 1), self.C["dim"])
+        except curses.error: pass
+        s.refresh()
+
     def draw(self):
+        h, w = self.scr.getmaxyx()
+        if w < MIN_W or h < MIN_H or (self.cal and h < CAL_H): return self.too_small(w >= MIN_W)
+        try: self.paint()
+        except curses.error: self.too_small()            # anything that still doesn't fit: never crash
+
+    def paint(self):
         s, C = self.scr, self.C; s.erase()
         h, w = s.getmaxyx()
         put = lambda y, x, t, a=0: s.addnstr(y, x, t, max(0, w - x - 1), a) if 0 <= y < h else None
@@ -1002,6 +1018,7 @@ class App:
         """The keys, grouped by what you're doing: columns side by side, more pages if they don't fit."""
         s, C = self.scr, self.C; h, w = s.getmaxyx()
         s.timeout(-1)                                      # wait for a key, even if opened from focus
+        if w < MIN_W or h < MIN_H: self.too_small(); s.get_wch(); return
         def put(y, x, t, a=0):
             if 0 <= y < h - 1 and x < w - 1: s.addnstr(y, x, t, w - x - 1, a)
         cols, col, used = [], [], 0
