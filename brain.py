@@ -1,23 +1,22 @@
 #!/usr/bin/env python3
-"""t — a calm to-do brain for the terminal.
+"""t: a calm to-do list for the terminal.
 
   t                 open the board
-  t buy oat milk !  quick-add from the shell
+  t buy oat milk ^fri    add a to-do from the shell (quote it if it has * or !)
   t ls              print the board
+  t week            what you finished in the last 7 days (t week 1: the 7 days before)
+  t setup           make ⌥ + arrows work in Terminal.app
+  t help            this, plus every key
 
-Quick-add syntax (anywhere in the text):
-  !  !!  !!!        priority (p1 p2 p3 from the shell)
-  @word             tag
+When adding (anywhere in the text):
+  !  !!  !!!  (p1 p2 p3)     priority
+  @word                      tag
   ^today ^tom ^fri ^3d ^2w   due date
-  ^5  ^5/12  ^5/12/27       day / month / year (missing month or year = the current one)
-  ^eom ^eoy ^eojul  end of this month / year / a named month
-  15m 2h            effort
+  ^5  ^5/12  ^5/12/27        day / month / year (always the next one still to come)
+  ^eom ^eoy ^eojul           end of this month / year / a named month
   *daily *weekly *monthly *yearly *mon *2w   repeats: ticking it off makes the next one
-
-  t week            what you finished this week (t week 1: last week)
-
 """
-import calendar, collections, curses, json, os, re, sys, time, uuid, zlib
+import calendar, collections, curses, json, os, re, shutil, sys, time, unicodedata, uuid, zlib
 from datetime import date, timedelta
 
 DB = os.path.expanduser("~/.local/share/brain/todos.json")
@@ -29,20 +28,14 @@ GOALS = os.path.join(os.path.dirname(DB), "goals.json")
 GOALS_ON = False
 
 HISTORY = os.path.join(os.path.dirname(DB), "history.json")    # undo / redo, kept between runs
+BACKUPS = os.path.join(os.path.dirname(DB), "backups")          # one copy per day, the last 7 kept
 NOW_CAP = 3
 ITALIC = getattr(curses, "A_ITALIC", 0)
 
 def _cursor(v):
     try: curses.curs_set(v)
     except curses.error: pass                             # some terminals can't hide the cursor
-QUOTES = [
-    "Impatience with actions, patience with results.",
-    "A calm mind, a fit body, a house full of love.",
-    "Desire is a contract you make with yourself to be unhappy until you get what you want.",
-    "If you can't decide, the answer is no.",
-    "Escape competition through authenticity.",
-    "Play long-term games with long-term people.",
-]
+QUOTE = "Impatience with actions, patience with results."   # on the empty board
 LOGO = ['⠀⠀⠀⠀⠀⠀⠀⣀⣤⠤⠤⣒⡒⠤⡲⡖⠢⠤⡤⠤⡀', '⠀⠀⠀⢀⠔⡙⢍⡀⡀⠸⠀⢹⠉⢻⣖⣂⠰⠀⠓⡲⣝⡶⢄', '⠀⢀⠔⠑⢺⡿⢨⠀⠈⠒⠀⠈⢧⠀⡈⢱⡠⠈⠈⠀⠘⡄⠀⡇', '⠀⠀⢇⠚⠫⣴⣀⣀⡀⢆⠘⢀⠎⣏⠑⠤⢤⡦⠴⠉⢰⣍⡰⡇', '⠀⠀⠸⢶⡠⠬⠀⠊⠙⣹⠗⡺⠷⠦⢤⣮⣈⣉⡞⠀⡀⠯⡷⠃', '⠀⠀⠀⠀⠈⠉⠑⠢⠤⣧⠀⠁⡂⠀⠧⠤⠘⢁⢴⡪⠔⠉', '⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠒⢮⣙⣁⣰⡠⠤⠚⠁']
 _pad = min(len(l) - len(l.lstrip("\u2800")) for l in LOGO)
 LOGO = [l[_pad:].rstrip("\u2800") for l in LOGO]
@@ -51,23 +44,41 @@ LOGO = [l[_pad:].rstrip("\u2800") for l in LOGO]
 LOGO_WORD = ["⠀⠀⠀⠀⠀⠀⣀⣤⠤⠤⣒⡒⠤⡲⡖⠢⠤⡤⠤⡀", "⠀⠀⢀⠔⡙⢍⡀⡀⠸⠀⢹⠉⢻⣖⣂⠰⠀⠓⡲⣝⡶⢄", "⢀⠔⠑⢺⡿⢨⠀⠈⠒⠀⠈⠃⠀⠈⠑⡠⠈⠈⠀⠘⡄⠀⡇", "⠀⢇⠚⠫⣴⣀⣀⡀⠀brain⠀⢤⡦⠴⠉⢰⣍⡰⡇", "⠀⠸⢶⡠⠬⠀⠊⠙⣠⠄⡠⠤⠤⢤⣤⣈⣉⡞⠀⡀⠯⡷⠃", "⠀⠀⠀⠈⠉⠑⠢⠤⣧⠀⠁⡂⠀⠧⠤⠘⢁⢴⡪⠔⠉", "⠀⠀⠀⠀⠀⠀⠀⠀⠈⠒⢮⣙⣁⣰⡠⠤⠚⠁"]
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
+# only these exact words count (so ^wedding stays text instead of meaning wednesday)
+DAY_WORDS = {w: n for n, ws in enumerate([("mon", "monday"), ("tue", "tues", "tuesday"), ("wed", "weds", "wednesday"),
+             ("thu", "thur", "thurs", "thursday"), ("fri", "friday"), ("sat", "saturday"), ("sun", "sunday")]) for w in ws}
+MONTH_WORDS = {w: n + 1 for n, ws in enumerate([("jan", "january"), ("feb", "february"), ("mar", "march"),
+               ("apr", "april"), ("may",), ("jun", "june"), ("jul", "july"), ("aug", "august"),
+               ("sep", "sept", "september"), ("oct", "october"), ("nov", "november"), ("dec", "december")]) for w in ws}
 
 
 # ── storage ───────────────────────────────────────────────────────────
+class Damaged(Exception):
+    """The list file exists but can't be read. brain never overwrites it."""
+
 def load():
     try:
-        with open(DB) as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        return []
+        with open(DB) as f: items = json.load(f)
+    except FileNotFoundError: return []
+    except (json.JSONDecodeError, UnicodeDecodeError) as e: raise Damaged(str(e))
+    if not isinstance(items, list): raise Damaged("it isn't a list of to-dos")
+    for i in items:                                       # to-dos moved before brain kept track of where
+        if i.get("rank") is not None and "rank_in" not in i: i["rank_in"] = place(i)
+    return items
+
+def mtime():
+    try: return os.stat(DB).st_mtime_ns
+    except FileNotFoundError: return None
 
 def backup():
-    """Once a day, before the first change, keep a copy of the list as it was: todos.json.bak."""
-    bak = DB + ".bak"
+    """Before the first change of each day, keep a copy of the list as it was. The last 7 days are kept."""
+    if not os.path.exists(DB): return
     try:
-        if os.path.exists(DB) and (not os.path.exists(bak) or
-                                   date.fromtimestamp(os.path.getmtime(bak)) != date.today()):
-            with open(DB, "rb") as src, open(bak, "wb") as dst: dst.write(src.read())
+        os.makedirs(BACKUPS, exist_ok=True)
+        today = os.path.join(BACKUPS, f"todos-{date.today().isoformat()}.json")
+        if not os.path.exists(today): shutil.copyfile(DB, today)
+        for old in sorted(f for f in os.listdir(BACKUPS) if f.startswith("todos-"))[:-7]:
+            os.remove(os.path.join(BACKUPS, old))
     except OSError: pass
 
 def save(items):
@@ -75,16 +86,17 @@ def save(items):
     backup()
     tmp = DB + ".tmp"
     with open(tmp, "w") as f:
-        json.dump(items, f, indent=1)
+        json.dump(items, f, indent=1, ensure_ascii=False)
     os.replace(tmp, DB)
 
 
 def load_goals():
+    """Goals (parked). A damaged goals file gives None, and is then never written over."""
     try:
-        with open(GOALS) as f:
-            return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError):
-        return []
+        with open(GOALS) as f: goals = json.load(f)
+    except FileNotFoundError: return []
+    except (json.JSONDecodeError, UnicodeDecodeError): return None
+    return goals if isinstance(goals, list) else None
 
 def save_goals(goals):
     os.makedirs(os.path.dirname(GOALS), exist_ok=True)
@@ -108,7 +120,7 @@ def goal_section(opened):
 def goal_stats(items, g):
     """Open to-dos (most pressing first), how many done, and days since the last one was done."""
     mine = [i for i in items if g["tag"] in i["tags"]]
-    opened = sorted((i for i in mine if i["state"] != "done"), key=lambda i: -score(i))
+    opened = sorted((i for i in mine if i["state"] != "done"), key=auto_key("next"))
     done = [i for i in mine if i["state"] == "done"]
     last = max((i.get("done_at", 0) for i in done), default=None)
     return opened, len(done), (int((time.time() - last) // 86400) if last else None)
@@ -116,24 +128,31 @@ def goal_stats(items, g):
 
 # ── the brain ─────────────────────────────────────────────────────────
 def parse_due(tok):
+    """A due date from the word after ^, or None. Day and day/month always mean the next one still to come."""
     t, today = tok.lower(), date.today()
     if t in ("today", "tod"): return today
     if t in ("tom", "tmr", "tomorrow"): return today + timedelta(1)
     if t == "eom": return today.replace(day=calendar.monthrange(today.year, today.month)[1])
     if t == "eoy": return date(today.year, 12, 31)
-    m = re.fullmatch(r"eo-?([a-z]{3})[a-z]*", t)          # ^eojul: end of that month, next one if it's passed
-    if m and m[1] in MONTHS:
-        mo = MONTHS.index(m[1]) + 1
+    m = re.fullmatch(r"eo-?([a-z]+)", t)                  # ^eojul: end of that month, next year's if it's passed
+    if m and m[1] in MONTH_WORDS:
+        mo = MONTH_WORDS[m[1]]
         y = today.year + (mo < today.month)
         return date(y, mo, calendar.monthrange(y, mo)[1])
-    if t[:3] in DAYS:
-        return today + timedelta((DAYS.index(t[:3]) - today.weekday() - 1) % 7 + 1)
+    if t in DAY_WORDS:                                    # the next one of that weekday (never today)
+        return today + timedelta((DAY_WORDS[t] - today.weekday() - 1) % 7 + 1)
     m = re.fullmatch(r"(\d{1,2})(?:/(\d{1,2})(?:/(\d{2}|\d{4}))?)?", t)   # ^5  ^5/12  ^5/12/27: day/month/year
     if m:
-        y = int(m[3]) if m[3] else today.year
-        if y < 100: y += 2000
-        try: return date(y, int(m[2]) if m[2] else today.month, int(m[1]))
-        except ValueError: return None
+        day = int(m[1])
+        try:
+            if m[3]:                                      # a year given: exactly that
+                return date(int(m[3]) + (2000 if len(m[3]) == 2 else 0), int(m[2]), day)
+            if m[2]:                                      # day/month: this year's, or next year's if it's passed
+                d = date(today.year, int(m[2]), day)
+                return d if d >= today else date(today.year + 1, int(m[2]), day)
+            d = today.replace(day=day)                    # just a day: this month's, or next month's if it's passed
+            return d if d >= today else add_months(today.replace(day=1), 1).replace(day=day)
+        except ValueError: return None                    # no such day (^31/11): the preview flags it
     m = re.fullmatch(r"(\d+)([dw])", t)
     if m: return today + timedelta(int(m[1]) * (7 if m[2] == "w" else 1))
     try: return date.fromisoformat(t)
@@ -146,7 +165,7 @@ def parse_every(tok):
     """*daily *weekly *monthly *yearly *mon *3d *2w *6m → a repeat: 'mon', '1d', '2w', '1m', '1y'."""
     t = tok.lower()
     if t in REPEAT_WORDS: return REPEAT_WORDS[t]
-    if t[:3] in DAYS: return t[:3]
+    if t in DAY_WORDS: return DAYS[DAY_WORDS[t]]
     m = re.fullmatch(r"(\d+)([dwmy])", t)
     return f"{int(m[1])}{m[2]}" if m and int(m[1]) > 0 else None
 
@@ -164,37 +183,43 @@ def first_due(every):
     if every in DAYS: return today + timedelta((DAYS.index(every) - today.weekday()) % 7)
     return today
 
-def next_due(every, base):
-    """The next date of a repeat after `base`, never today or earlier."""
+def next_due(every, base, anchor=None):
+    """The next date of a repeat after `base`, never today or earlier. Monthly and yearly repeats keep
+    their day (`anchor`): a 31st repeat lands on the 30th in a short month and goes back to the 31st after."""
     today = date.today()
     if every in DAYS:
         start = max(base, today)
         return start + timedelta((DAYS.index(every) - start.weekday() - 1) % 7 + 1)
     n, u = int(every[:-1]), every[-1]
-    def at(k):                                            # k steps from base (months counted from base, so 31st stays 31st)
+    day = anchor or base.day
+    def at(k):
         if u == "d": return base + timedelta(n * k)
         if u == "w": return base + timedelta(7 * n * k)
-        return add_months(base, k * n * (1 if u == "m" else 12))
+        d = add_months(base.replace(day=1), k * n * (1 if u == "m" else 12))
+        return d.replace(day=min(day, calendar.monthrange(d.year, d.month)[1]))
     k = 1
     while at(k) <= today: k += 1
     return at(k)
 
 def parse(text):
     it = {"id": uuid.uuid4().hex[:8], "created": time.time(), "state": "open",
-          "pri": 0, "tags": [], "due": None, "est": None, "every": None}
+          "pri": 0, "tags": [], "due": None, "every": None}
     words = []
     for w in text.split():
         if re.fullmatch(r"!{1,3}", w): it["pri"] = len(w)
         elif re.fullmatch(r"p[123]", w): it["pri"] = int(w[1])
-        elif w.startswith("@") and len(w) > 1: it["tags"].append(w[1:])
+        elif w.startswith("@") and len(w) > 1: it["tags"].append(w[1:].lower())
         elif w.startswith("^") and parse_due(w[1:]): it["due"] = parse_due(w[1:]).isoformat()
-        elif re.fullmatch(r"~?\d+[mh]", w):
-            it["est"] = int(w.lstrip("~")[:-1]) * (60 if w[-1] == "h" else 1)
         elif w.startswith("*") and parse_every(w[1:]): it["every"] = parse_every(w[1:])
         else: words.append(w)
     it["text"] = " ".join(words)
     if it["every"] and not it["due"]: it["due"] = first_due(it["every"]).isoformat()
     return it
+
+def unread(text):
+    """The ^ and * words brain couldn't read (they stay in the text)."""
+    return [w for w in text.split() if len(w) > 1 and
+            ((w[0] == "^" and not parse_due(w[1:])) or (w[0] == "*" and not parse_every(w[1:])))]
 
 def short_date(iso):
     """'today', 'tomorrow', 'fri 4/12' or '5/1/27'."""
@@ -212,11 +237,22 @@ def preview(text):
     if it["due"]: out.append((short_date(it["due"]), "late" if days_left(it) < 0 else "dim"))
     if it["every"]: out.append(("↻ " + every_words(it["every"]), "dim"))
     out += [("@" + t, "tag") for t in it["tags"]]
-    if it["est"]: out.append((f"{it['est']}m" if it["est"] < 60 else f"{it['est'] / 60:g}h", "dim"))
-    for w in text.split():                                # ^frii, *mondy: say so instead of keeping it as text
-        if len(w) > 1 and ((w[0] == "^" and not parse_due(w[1:])) or (w[0] == "*" and not parse_every(w[1:]))):
-            out.append((f"{w}?", "late"))
+    out += [(f"{w}?", "late") for w in unread(text)]      # ^wedding, ^31/11: say so instead of quietly keeping it
     return out
+
+def dw(text):
+    """How many columns text takes on screen: wide characters (emoji, CJK) take two."""
+    return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
+
+def clip(text, width):
+    """Cut text to fit `width` columns, ending in … if it had to be cut."""
+    if dw(text) <= width: return text
+    out, used = "", 0
+    for c in text:
+        cw = dw(c)
+        if used + cw > width - 1: break
+        out, used = out + c, used + cw
+    return out + "…"
 
 def days_left(it):
     return (date.fromisoformat(it["due"]) - date.today()).days if it.get("due") else None
@@ -224,23 +260,73 @@ def days_left(it):
 def age(it):
     return (time.time() - it["created"]) / 86400
 
-def score(it):
-    s, d = it["pri"] * 3, days_left(it)
-    if d is not None:
-        s += 7 if d < 0 else 5 if d == 0 else 3 if d <= 2 else 1 if d <= 7 else 0
-    if it.get("est") and it["est"] <= 15: s += 1          # quick wins float
-    s += min(age(it) / 7, 2)                              # old things nag a little
-    return s
-
 def section(it):
+    """working, blocked and done are what you set; otherwise next if due within 7 days (or overdue), else idle."""
     st = it["state"]
     if st in ("now", "blocked", "done"): return st
-    if it["pri"] and not it.get("parent"): return "next"      # anything marked ! is next
     d = days_left(it)
-    return "next" if score(it) >= 4 or (d is not None and d <= 2) else "later"
+    return "next" if d is not None and d <= 7 else "later"
+
+FAR = "9999-12-31"
+def auto_key(sec):
+    """The automatic order of a section (to-dos you've placed by hand come before it)."""
+    if sec == "next":  return lambda i: (i.get("due") or FAR, -i["pri"], i["created"])    # soonest first, overdue on top
+    if sec == "now":   return lambda i: (i.get("now_at", 0), i["created"])               # in the order you started them
+    if sec == "done":  return lambda i: -i.get("done_at", 0)                             # newest finished on top
+    return lambda i: (-i["pri"], i.get("due") or FAR, i["created"])                     # idle, blocked: priority first
 
 ORDER = ["now", "next", "blocked", "later", "done"]
 LABEL = {"now": "working", "next": "next", "blocked": "blocked", "later": "idle", "done": "done"}
+
+KEYS = [                                                  # (group, [(keys, what)]): the keys page and `t help`
+    ("move around", [("↑ ↓  j k", "up / down"), ("PgUp PgDn", "a page"), ("Home End", "top / bottom"),
+                     ("] [", "next / previous section")]),
+    ("change", [("⏎  space", "done (again to undo)"), ("→", "into working (max 3)"), ("←", "back to the pile"),
+                ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under the one above / un-nest"),
+                ("⌥↑ ⌥↓", "move it up / down")]),
+    ("add & edit", [("a  A", "add / add inside"), ("e", "edit"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
+                    ("/", "find  (@tag: just that tag)")]),
+    ("views", [("t", "home"), ("f", "focus"), ("c", "calendar"), ("w", "the last 7 days"), ("?", "these keys"),
+               ("esc", "back a page"), ("q", "quit")]),
+    ("in focus", [("⏎", "finish the first"), ("↑ ↓", "pick one"), ("⌥↑ ⌥↓", "change the order")]),
+    ("in the calendar", [("← → ↑ ↓", "a day / a week"), ("⌥ + arrows", "move the to-do a day / a week"),
+                         ("Tab", "pick which to-do"), ("[ ]", "month"), (".", "today"), ("a", "add on that day")]),
+    ("in the last 7 days", [("← →", "older / newer")]),
+    ("when adding", [("! !! !!!  p1-3", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
+                     ("^3d ^2w", "in 3 days, 2 weeks"), ("^5  ^5/12  ^5/12/27", "day / month / year"),
+                     ("^eom ^eoy ^eojul", "end of month / year"), ("*weekly *mon *2w", "repeats")]),
+]
+if GOALS_ON: KEYS[3][1].insert(4, ("g", "goals"))
+
+def terminal_needs_setup():
+    """True in Apple's Terminal when its default profile doesn't send ⌥↑ ⌥↓ yet (t setup fixes that)."""
+    if os.environ.get("TERM_PROGRAM") != "Apple_Terminal": return False
+    prefs, name = terminal_prefs()
+    keys = (prefs or {}).get("Window Settings", {}).get(name, {}).get("keyMapBoundKeys", {})
+    return not ("~F700" in keys and "~F701" in keys)
+
+def terminal_prefs():
+    import plistlib, subprocess
+    try:                                                  # binary, because Terminal's settings hold control characters
+        xml = subprocess.run(["defaults", "export", "com.apple.Terminal", "-"], capture_output=True, check=True).stdout
+        raw = subprocess.run(["plutil", "-convert", "binary1", "-o", "-", "-"], input=xml, capture_output=True, check=True).stdout
+        prefs = plistlib.loads(raw)
+        return prefs, prefs.get("Default Window Settings", "Basic")
+    except (OSError, ValueError, subprocess.CalledProcessError, plistlib.InvalidFileException):
+        return None, None
+
+def setup_terminal():
+    """t setup: make ⌥↑ ⌥↓ send their own codes in Terminal.app's default profile (⌥← ⌥→ already work)."""
+    import plistlib, subprocess
+    if sys.platform != "darwin": print("\n  t setup is only for Terminal.app on a Mac. Other terminals need nothing.\n"); return
+    prefs, name = terminal_prefs()
+    if prefs is None: print("\n  couldn't read Terminal's settings. nothing was changed.\n"); return
+    profile = prefs.setdefault("Window Settings", {}).setdefault(name, {})
+    keys = profile.setdefault("keyMapBoundKeys", {})
+    keys["~F700"], keys["~F701"] = "\x1b[1;3A", "\x1b[1;3B"          # option + up / down
+    subprocess.run(["defaults", "import", "com.apple.Terminal", "-"], input=plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY), check=True)
+    print(f"\n  done: ⌥↑ ⌥↓ now move to-dos (Terminal profile “{name}”).")
+    print("  quit Terminal (⌘Q) and open it again for it to take effect.\n")
 
 def kids(items, it):
     return [i for i in items if i.get("parent") == it["id"]]
@@ -251,9 +337,19 @@ def family(items, it):
     for k in kids(items, it): out += family(items, k)
     return out
 
-def by_hand(fallback):
-    """Sort key: items you've moved (rank) come first in your order, the rest by `fallback`."""
-    return lambda i: (0, i["rank"], 0) if i.get("rank") is not None else (1, 0, fallback(i))
+def place(it):
+    """Where a to-do's hand order counts: its nest, or its section if it's at the top level."""
+    return "nest:" + it["parent"] if it.get("parent") else section(it)
+
+def by_hand(sec):
+    """Sort key: to-dos you've moved come first, in your order (only while they stay where you put them);
+    the rest follow in the section's automatic order. In done, newly finished ones go on top instead."""
+    auto = auto_key(sec)
+    def key(i):
+        mine = i.get("rank") is not None and i.get("rank_in") == place(i)
+        if sec == "done": return (1, i["rank"], 0) if mine else (0, 0, auto(i))
+        return (0, i["rank"], 0) if mine else (1, 0, auto(i))
+    return key
 
 def board(items, flt=""):
     """Rows: ("h", section, count, 0) headers and ("i", section, item, depth) items."""
@@ -265,14 +361,14 @@ def board(items, flt=""):
     match = lambda i: any(hit(f) for f in family(items, i))
     def nest(it, sec, depth):
         rows = [("i", it["state"] if it["state"] in ("done", "now", "blocked") else sec, it, depth)]
-        ks = sorted(kids(items, it), key=lambda k: (k["state"] == "done",) + by_hand(lambda x: -score(x))(k))
+        ks = sorted(kids(items, it), key=lambda k: (k["state"] == "done",) + by_hand(sec)(k))
         for k in ks: rows += nest(k, sec, depth + 1)
         return rows
     rows = []
     for sec in ORDER:
         group = [i for i in items if i.get("parent") not in ids and section(i) == sec
                  and (sec != "done" or i.get("done_at", 0) > week) and (not flt or match(i))]
-        group.sort(key=(lambda i: -i.get("done_at", 0)) if sec == "done" else by_hand(lambda i: -score(i)))
+        group.sort(key=by_hand(sec))
         if group: rows.append(("h", sec, len(group), 0))
         for i in group: rows += nest(i, sec, 0)
     return rows
@@ -287,9 +383,8 @@ def dmy(iso):
     return f"{d.day}/{d.month}" + ("" if d.year == date.today().year else f"/{d.year % 100:02d}")
 
 def hint(it, sec):
-    """Tags, effort, 'drop?', then the due date last so it lines up on the right."""
+    """Tags, repeat, 'drop?', then the due date last so it lines up on the right."""
     d, bits = days_left(it), ["@" + t for t in it["tags"]]
-    if it.get("est"): bits.append(f"{it['est']}m" if it["est"] < 60 else f"{it['est'] // 60}h")
     if it.get("every"): bits.append("↻ " + every_words(it["every"]))
     if sec == "later" and age(it) > 21: bits.append("drop?")
     if d is not None and sec != "done":
@@ -346,13 +441,15 @@ def print_board(items):
 # ── TUI ───────────────────────────────────────────────────────────────
 class App:
     def __init__(self, scr):
-        self.scr, self.items = scr, load()
+        self.scr, self.items, self.mtime = scr, load(), mtime()
         self.cur, self.top, self.flt, self.msg = 0, 0, "", ""
         self.undo, self.redo = [], []                         # snapshots: back / forward
         self.focus, self.wk = False, None                  # wk: which week the look-back shows
-        self.goals, self.gview, self.gcur = load_goals(), False, 0
+        goals = load_goals()
+        self.goals_ok = goals is not None                  # a damaged goals file is never written over
+        self.goals, self.gview, self.gcur = goals or [], False, 0
         self.cpick = 0                                     # which of the calendar day's to-dos is picked
-        self.grab, self.grab_moved = None, False           # the to-do picked up with m, being moved
+        self.fcur = 0                                      # which working to-do is picked in focus
         self.from_goal = None                              # set while looking at one goal's to-dos (← goes back)
         try:                                               # last time's undo history, if nothing changed since
             with open(HISTORY) as f: hist = json.load(f)
@@ -360,15 +457,15 @@ class App:
                 self.undo, self.redo = hist["undo"], hist["redo"]
         except (FileNotFoundError, json.JSONDecodeError, KeyError): pass
         self.cal, self.day = False, date.today()
-        self.quote = QUOTES[date.today().toordinal() % len(QUOTES)]
+        self.quote = QUOTE
         _cursor(0)
         try:
             curses.use_default_colors()
             dim = 8 if curses.COLORS >= 16 else 7
             if curses.COLORS >= 256:
-                # one job per colour: pink highlights, lavender working, rose blocked/late,
+                # one job per colour: pink highlights, coral working, rose blocked/late,
                 # green done, grey hints, teal next, pink brand (amber priority is pair 20)
-                pal = [175, 140, 167, 107, 243, 73, 175]
+                pal = [175, 173, 167, 107, 243, 73, 175]
             else:
                 pal = [5, 4, 1, 2, dim, 6, 5]
             for n, c in enumerate(pal, 1): curses.init_pair(n, c, -1)
@@ -386,13 +483,35 @@ class App:
             self.C = {**plain, "dim": curses.A_DIM, "later": curses.A_DIM}
             self.tints = [0]
 
+    def refresh(self):
+        """Rebuild the rows from the list, without saving anything."""
+        self.rows = board(self.items, self.flt)
+
     def commit(self):
-        save(self.items); self.rows = board(self.items, self.flt)
-        if hasattr(self, "goals"): save_goals(self.goals)
-        if hasattr(self, "undo"):
-            with open(HISTORY + ".tmp", "w") as f:
-                json.dump({"now": json.dumps([self.items, self.goals]), "undo": self.undo, "redo": self.redo}, f)
-            os.replace(HISTORY + ".tmp", HISTORY)
+        """Save the list (and the undo history), then rebuild the rows."""
+        save(self.items); self.mtime = mtime(); self.refresh()
+        if GOALS_ON and self.goals_ok: save_goals(self.goals)
+        with open(HISTORY + ".tmp", "w") as f:
+            json.dump({"now": json.dumps([self.items, self.goals]), "undo": self.undo, "redo": self.redo}, f)
+        os.replace(HISTORY + ".tmp", HISTORY)
+
+    def sync(self):
+        """If the list changed on disk (t from the shell, another window), take that version first,
+        so nothing anyone added is lost. Undo starts afresh from it."""
+        if mtime() == self.mtime: return
+        here = self.sel()
+        try: self.items = load()
+        except Damaged: return                             # leave it: the next save won't happen over it anyway
+        self.mtime, self.undo, self.redo = mtime(), [], []
+        self.refresh()
+        if here: self.find(here["id"])
+        self.msg = "the list changed in another window: showing that."
+
+    def find(self, tid):
+        """Put the cursor on the to-do with this id (it may be a fresh copy after undo or re-reading)."""
+        for n, row in enumerate(self.rows):
+            if row[0] == "i" and row[2]["id"] == tid: self.cur = n; return row[2]
+        return None
 
     def snap(self):
         """Remember the board before a change. A new change forgets anything you could redo."""
@@ -402,8 +521,10 @@ class App:
         """u steps back through changes, r steps forward again."""
         src, dst = (self.undo, self.redo) if back else (self.redo, self.undo)
         if not src: self.msg = "nothing to undo." if back else "nothing to redo."; return
+        here = self.sel()
         dst.append(json.dumps([self.items, self.goals])); self.items, self.goals = json.loads(src.pop())
         self.commit(); self.move(0)
+        if here: self.find(here["id"])
         self.msg = (f"undone. r to redo." if back else "redone.") + (f"  ({len(src)} more)" if src else "")
 
     def sel(self):
@@ -431,14 +552,14 @@ class App:
             room = w - len(label) - 5
             off = max(0, pos - room)
             self.scr.move(h - 2, 0); self.scr.clrtoeol()
-            self.scr.addstr(h - 2, 2, label, self.C["accent"] | curses.A_BOLD)
-            self.scr.addstr(buf[off:off + room])
+            self.scr.addnstr(h - 2, 2, label, max(0, w - 3), self.C["accent"] | curses.A_BOLD)
+            if 2 + dw(label) < w - 1: self.scr.addnstr(h - 2, 2 + dw(label), buf[off:off + room], max(0, w - 3 - dw(label)))
             self.scr.move(h - 1, 0); self.scr.clrtoeol()
             if show and buf.strip():                       # live: how it will be read
                 self.put_parts(h - 1, 2, preview(buf), w, "  ")
             else:
-                self.scr.addnstr(h - 1, 2, "enter save  esc cancel  tab complete @tag  ! @ ^fri 15m *weekly", w - 3, self.C["dim"])
-            self.scr.move(h - 2, 2 + len(label) + pos - off)
+                self.scr.addnstr(h - 1, 2, "enter save  esc cancel  tab complete @tag  ! @ ^fri *weekly", w - 3, self.C["dim"])
+            self.scr.move(h - 2, min(w - 1, 2 + dw(label) + dw(buf[off:pos])))
             k = self.key()
             if k in ("\n", "\r", curses.KEY_ENTER): break
             if k == "\x1b": buf = None; break
@@ -476,30 +597,19 @@ class App:
                "[H": curses.KEY_HOME, "[F": curses.KEY_END, "OH": curses.KEY_HOME, "OF": curses.KEY_END,
                "[Z": curses.KEY_BTAB, "[3~": curses.KEY_DC, "[5~": curses.KEY_PPAGE, "[6~": curses.KEY_NPAGE,
                "[1~": curses.KEY_HOME, "[4~": curses.KEY_END}
-    # ⌥↑ ⌥↓ move the to-do itself (terminals send it as [1;3A, or as ESC + arrow)
-    ESC_SEQ.update({"[1;3A": "MOVE_UP", "[1;3B": "MOVE_DOWN", "\x1b[A": "MOVE_UP", "\x1b[B": "MOVE_DOWN",
-                    "\x1bOA": "MOVE_UP", "\x1bOB": "MOVE_DOWN"})
-    # ⇧ + arrows do the same as ⌥ + arrows (most terminals send these without any setup)
-    ESC_SEQ.update({"[1;2A": "MOVE_UP", "[1;2B": "MOVE_DOWN", "[1;2D": "MOVE_LEFT", "[1;2C": "MOVE_RIGHT",
-                    "[a": "MOVE_UP", "[b": "MOVE_DOWN", "[d": "MOVE_LEFT", "[c": "MOVE_RIGHT"})
-    # ⌥← ⌥→ (calendar: move the to-do a day). terminals send [1;3D, ESC + arrow, or ESC b / ESC f
-    ESC_SEQ.update({"[1;3D": "MOVE_LEFT", "[1;3C": "MOVE_RIGHT", "\x1b[D": "MOVE_LEFT", "\x1b[C": "MOVE_RIGHT",
-                    "\x1bOD": "MOVE_LEFT", "\x1bOC": "MOVE_RIGHT", "b": "MOVE_LEFT", "f": "MOVE_RIGHT"})
+    # ⌥ + arrows: terminals send [1;3A (Ghostty, herdr, Terminal after t setup), [1;9A (iTerm2),
+    # ESC + arrow, or ESC b / ESC f for ⌥← ⌥→ (Terminal.app, shells' word jumps)
+    for _c, _k in (("A", "MOVE_UP"), ("B", "MOVE_DOWN"), ("D", "MOVE_LEFT"), ("C", "MOVE_RIGHT")):
+        ESC_SEQ.update({f"[1;3{_c}": _k, f"[1;9{_c}": _k, f"\x1b[{_c}": _k, f"\x1bO{_c}": _k})
+    ESC_SEQ.update({"b": "MOVE_LEFT", "f": "MOVE_RIGHT"})
 
     def key(self):
         """get_wch, but also understands raw arrow/page sequences terminals sometimes send undecoded."""
         try: k = self.scr.get_wch()
         except curses.error: return None                  # focus mode's once-a-second tick
-        if isinstance(k, int):                            # curses decoded it: catch ⌥↑ ⌥↓
-            name = curses.keyname(k)
-            moves = {b"kUP3": "MOVE_UP", b"kDN3": "MOVE_DOWN", b"kLFT3": "MOVE_LEFT", b"kRIT3": "MOVE_RIGHT",
-                     b"kUP": "MOVE_UP", b"kDN": "MOVE_DOWN", b"kUP2": "MOVE_UP", b"kDN2": "MOVE_DOWN",   # ⇧↑ ⇧↓
-                     b"kLFT": "MOVE_LEFT", b"kRIT": "MOVE_RIGHT", b"kLFT2": "MOVE_LEFT", b"kRIT2": "MOVE_RIGHT"}
-            if name in moves: return moves[name]
-            shifted = {curses.KEY_SR: "MOVE_UP", curses.KEY_SF: "MOVE_DOWN",
-                       curses.KEY_SLEFT: "MOVE_LEFT", curses.KEY_SRIGHT: "MOVE_RIGHT"}
-            if k in shifted: return shifted[k]
-            return k
+        if isinstance(k, int):                            # curses decoded it: catch ⌥ + arrows
+            moves = {b"kUP3": "MOVE_UP", b"kDN3": "MOVE_DOWN", b"kLFT3": "MOVE_LEFT", b"kRIT3": "MOVE_RIGHT"}
+            return moves.get(curses.keyname(k), k)
         if k != "\x1b": return k
         self.scr.nodelay(True); seq = ""
         try:
@@ -523,54 +633,25 @@ class App:
         here = min(range(len(idx)), key=lambda j: abs(idx[j] - self.cur))
         self.cur = idx[max(0, min(len(idx) - 1, here + d))]
 
-    def shift(self, d):
-        """Move the selected to-do up (-1) or down (+1) among its neighbours, and keep that order."""
-        it = self.sel()
+    def shift(self, it, d):
+        """Move a to-do up (-1) or down (+1) among its neighbours: same section, same nest. Done ones too.
+        Your order is kept (it wins over the automatic order) until the to-do changes section."""
         if not it: return False
-        r = self.rows[self.cur]; sec = r[1]
-        sibs = [x[2] for x in self.rows if x[0] == "i" and x[1] == sec and x[2].get("parent") == it.get("parent")]
-        n = next(j for j, x in enumerate(sibs) if x is it)
+        sec = next(r[1] for r in board(self.items) if r[0] == "i" and r[2] is it)
+        sibs = [r[2] for r in board(self.items) if r[0] == "i" and r[1] == sec   # the whole list, even mid-search
+                and r[2].get("parent") == it.get("parent")]
+        n = sibs.index(it)
         if not 0 <= n + d < len(sibs): return False
         sibs[n], sibs[n + d] = sibs[n + d], sibs[n]
-        for j, x in enumerate(sibs): x["rank"] = j
-        self.commit()
-        for m, row in enumerate(self.rows):               # cursor follows it
-            if row[0] == "i" and row[2] is it: self.cur = m
+        for j, x in enumerate(sibs): x["rank"], x["rank_in"] = j, place(x)
         return True
 
-    def pick_up(self, it):
-        """m: pick the to-do up. Arrows move it, ⏎ (or m) puts it down, esc puts it back."""
+    def move_keys(self, it, k):
+        """⌥↑ ⌥↓ on the board (and in focus): move the to-do one step."""
         if not it: return
-        if not self.cal and self.rows[self.cur][1] == "done":
-            self.msg = "done items stay in the order you finished them."; return
-        self.snap(); self.grab, self.grab_moved = it, False
-
-    def grab_keys(self, k):
-        """While a to-do is picked up: arrows move it, esc puts it back, and any other key puts it down
-        and then does its usual thing. Returns True when the key was used up here."""
-        it = self.grab
-        if k == "m": return True                          # m held down: keep holding
-        if k == "\x1b":                                    # put it back where it was
-            self.items, self.goals = json.loads(self.undo.pop()); self.grab = None; self.commit()
-            ids = [r[2]["id"] if r[0] == "i" else None for r in self.rows]
-            if it["id"] in ids: self.cur = ids.index(it["id"])
-            self.msg = "put back."; return True
-        if self.cal:                                       # calendar: ←→ a day, ↑↓ a week
-            d = {curses.KEY_LEFT: -1, "h": -1, curses.KEY_RIGHT: 1, "l": 1,
-                 curses.KEY_UP: -7, "k": -7, curses.KEY_DOWN: 7, "j": 7}.get(k)
-            if d is not None:
-                self.day += timedelta(d); it["due"] = self.day.isoformat(); self.commit()
-                self.cpick = self.day_todos(self.day).index(it); self.grab_moved = True
-                return True
-        else:                                              # board: ↑↓ through its section
-            d = {curses.KEY_UP: -1, "k": -1, curses.KEY_DOWN: 1, "j": 1}.get(k)
-            if d is not None:
-                if self.shift(d): self.grab_moved = True
-                return True
-        self.grab = None                                   # any other key: put it down, then carry on
-        if self.grab_moved: self.msg = "moved. u to undo."
-        else: self.undo.pop()                              # nothing changed: no undo step
-        return False
+        self.snap()
+        if self.shift(it, -1 if k == "MOVE_UP" else 1): self.commit(); self.find(it["id"])
+        else: self.undo.pop()                              # at the top or bottom: nothing changed
 
     def tag_attr(self, tag):
         return self.tints[zlib.crc32(tag.lower().encode()) % len(self.tints)]
@@ -580,7 +661,7 @@ class App:
         for n, part in enumerate(text.split("  ")):
             if n: x += 2
             put(y, x, part, self.tag_attr(part[1:]) if part.startswith("@") and len(part) > 1 else base)
-            x += len(part)
+            x += dw(part)
 
     def jump(self, d):
         """Tab / Shift-Tab: first item of the next / previous section."""
@@ -590,33 +671,41 @@ class App:
         j = heads.index(mine) + d
         self.cur = heads[j % len(heads)] + 1
 
+    def spawn(self, it):
+        """A repeating to-do was ticked off: its next one appears."""
+        base = date.fromisoformat(it["due"]) if it.get("due") else date.today()
+        anchor = it.get("anchor") or base.day
+        nxt = {"id": uuid.uuid4().hex[:8], "created": time.time(), "state": "open", "text": it["text"],
+               "pri": it["pri"], "tags": list(it["tags"]), "every": it["every"], "anchor": anchor,
+               "due": next_due(it["every"], base, anchor).isoformat()}
+        if it.get("parent"): nxt["parent"] = it["parent"]
+        self.items.append(nxt); it["next_id"] = nxt["id"]
+        return nxt
+
     def set_state(self, it, st):
         if st == "now" and it["state"] != "now" and sum(i["state"] == "now" for i in self.items) >= NOW_CAP:
             self.msg = f"{NOW_CAP} is plenty. finish or drop one first."; return
         self.snap()
-        was_done = it["state"] == "done"
+        was_done, was_now = it["state"] == "done", it["state"] == "now"
         if st == "done": it["done_at"] = time.time()
-        was_now = it["state"] == "now"
         it["state"] = st if it["state"] != st else "open"
         if it["state"] == "now" and not was_now: it["now_at"] = time.time()   # the focus timer starts
         elif it["state"] != "now": it.pop("now_at", None)
-        if it["state"] == "done" and it.get("every"):        # a repeat: the next one appears
-            base = date.fromisoformat(it["due"]) if it.get("due") else date.today()
-            nxt = {"id": uuid.uuid4().hex[:8], "created": time.time(), "state": "open", "text": it["text"],
-                   "pri": it["pri"], "tags": list(it["tags"]), "est": it.get("est"), "every": it["every"],
-                   "due": next_due(it["every"], base).isoformat()}
-            if it.get("parent"): nxt["parent"] = it["parent"]
-            self.items.append(nxt); it["next_id"] = nxt["id"]
-            self.msg = f"↻ next one {short_date(nxt['due'])}."
-        elif was_done and it.get("next_id"):                  # un-ticked: take back the one it made
-            self.items = [i for i in self.items if not (i["id"] == it["next_id"] and i["state"] == "open")]
-            it.pop("next_id")
-        if it["state"] == "done":                         # ticking a parent ticks what's inside
-            for f in family(self.items, it)[1:]:
-                if f["state"] != "done": f["state"], f["done_at"] = "done", it["done_at"]
-        self.commit()
-        for n, r in enumerate(self.rows):                 # keep the cursor on it
-            if r[0] == "i" and r[2] is it: self.cur = n
+        if it["state"] == "done":
+            if it.get("every"): self.msg = f"↻ next one {short_date(self.spawn(it)['due'])}."
+            for f in family(self.items, it)[1:]:          # ticking a parent ticks its nest (and repeats those)
+                if f["state"] != "done":
+                    f["state"], f["done_at"] = "done", it["done_at"]; f.pop("now_at", None)
+                    if f.get("every"): self.spawn(f)
+        elif was_done:
+            if it.get("next_id"):                         # un-ticked: take back the one it made
+                self.items = [i for i in self.items if not (i["id"] == it["next_id"] and i["state"] == "open")]
+                it.pop("next_id")
+            up = it                                       # an open to-do can't sit inside a done one
+            while up.get("parent"):
+                up = next((i for i in self.items if i["id"] == up["parent"]), {})
+                if up.get("state") == "done": up["state"] = "open"; up.pop("done_at", None)
+        self.commit(); self.find(it["id"])
 
     def draw(self):
         s, C = self.scr, self.C; s.erase()
@@ -634,34 +723,7 @@ class App:
         if self.wk is not None: return self.draw_week(h, w)
         if self.gview: return self.draw_goals(h, w)
 
-        if self.focus:
-            nows = [i for i in self.items if i["state"] == "now"] or \
-                   [r[2] for r in board(self.items) if r[0] == "i" and r[1] == "next"][:1]
-            body = max(1, len(nows)) * 3 - 1                  # rows the items take
-            need = len(LOGO) + 2 + body
-            top = max(2, (h - 2 - need) // 2)                   # centred between header and footer
-            y = self.logo(top) + 1 if h - 3 >= need + 2 else max(2, (h - body) // 2)
-            mid = lambda t: max(2, (w - len(t)) // 2)
-            if not nows: put(y, mid("nothing on. good."), "nothing on. good.", C["dim"])
-            for i in nows:
-                line = "● " + i["text"]; x = mid(line)
-                put(y, x, "● ", C["now"]); put(y, x + 2, i["text"], curses.A_BOLD)
-                hn = hint(i, "now")
-                if i["state"] == "now":                    # how long you've been on it
-                    if not i.get("now_at"): i["now_at"] = time.time(); save(self.items)
-                    secs = int(time.time() - i["now_at"]); hh, mm, ss = secs // 3600, secs // 60 % 60, secs % 60
-                    clock = f"{hh}:{mm:02d}:{ss:02d}" if hh else f"{mm}:{ss:02d}"
-                    est = i.get("est")
-                    over = est and secs > est * 60
-                    tm = clock + (f" / {est}m" if est and est < 60 else f" / {est / 60:g}h" if est else "")
-                    hn = "  ".join(b for b in hn.split("  ") if not (est and b in (f"{est}m", f"{est // 60}h")))
-                    full = tm + ("  " + hn if hn else ""); x = mid(full)
-                    put(y + 1, x, tm, C["blocked"] if over else C["now"])
-                    if hn: self.put_hint(put, y + 1, x + len(tm) + 2, hn, C["dim"])
-                elif hn: self.put_hint(put, y + 1, mid(hn), hn, C["dim"])
-                y += 3
-            put(h - 2, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
-            put(h - 1, 2, "⏎ finish the top one  f/esc back", C["dim"]); s.refresh(); return
+        if self.focus: return self.draw_focus(put, h, w)
 
         view = h - 4
         self.cur = max(0, min(self.cur, len(self.rows) - 1))
@@ -674,22 +736,22 @@ class App:
             else:
                 on = n == self.cur
                 mark = {"done": "✓", "now": "●", "blocked": "◌"}.get(sec, "·")
-                moving = self.grab is not None and self.grab is x
-                put(y, 2, "↕" if moving else "▍" if on else " ", C["accent"])
+                put(y, 2, "▍" if on else " ", C["accent"])
                 ind = 4 + 3 * depth
                 if depth: put(y, ind - 2, "└", C["dim"])
                 put(y, ind, mark, C[sec])
                 body = ("!" * x["pri"] + " " if x["pri"] else "") + x["text"]
+                hn = "  ".join(b for b in (progress(self.items, x), hint(x, sec)) if b)
+                if hn and ind + 2 + 12 + dw(hn) + 4 < w: room = w - dw(hn) - 4 - (ind + 2)
+                else: hn, room = "", w - 1 - (ind + 2)        # too narrow: the to-do's words come first
                 attr = C["dim"] if sec in ("done", "later") else 0
-                if x["pri"] and sec != "done":                # ! items get a soft highlighter tint
-                    attr = C["pri"]
-                put(y, ind + 2, body, attr | (curses.A_BOLD if on else 0))
+                if x["pri"] and sec != "done": attr = C["pri"]  # ! to-dos in amber
+                put(y, ind + 2, clip(body, room), attr | (curses.A_BOLD if on else 0))
                 if x["pri"] and sec != "done":
                     put(y, ind + 2, "!" * x["pri"], C["pri"] | curses.A_BOLD)
-                hn = "  ".join(b for b in (progress(self.items, x), hint(x, sec)) if b)
-                if hn and ind + len(body) + len(hn) + 6 < w:
+                if hn:
                     late = days_left(x) is not None and days_left(x) < 0 and sec != "done"
-                    self.put_hint(put, y, w - len(hn) - 2, hn, C["blocked"] if late else C["dim"])
+                    self.put_hint(put, y, w - dw(hn) - 2, hn, C["blocked"] if late else C["dim"])
             y += 1
         if not self.rows and self.flt:
             for n, line in enumerate((f"nothing matches /{self.flt}.", "esc clears the search.")):
@@ -700,24 +762,44 @@ class App:
             for line in ("empty. press a to add, or enjoy it.", "? for all the keys"):
                 put(y, max(2, (w - len(line)) // 2), line, C["dim"]); y += 1
             put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
-        foot = self.msg or ("moving it:  ↑↓ move  ·  any other key puts it down  ·  esc put back" if self.grab else None) or ("← goals  a add to it  ⏎ done  → working  h back to the pile  e edit  ? all keys" if self.from_goal
+        foot = self.msg or ("← goals  a add to it  ⏎ done  → working  e edit  ? all keys" if self.from_goal
                             else "a add  ⏎ done  → working  e edit  / find  c cal  w week" + ("  g goals" if GOALS_ON else "") + "  ? all keys")
         put(h - 1, 2, foot, C["accent"] if self.msg else C["dim"])
         s.refresh()
 
-    KEYS = [                                              # (group, [(keys, what)])
-        ("move", [("↑ ↓  j k", "up / down"), ("m  ↑↓", "move it: m, arrows, then carry on"), ("⇧↑ ⇧↓  ⌥↑ ⌥↓", "move it one step"), ("PgUp PgDn", "page"),
-                  ("Home End", "top / bottom"), ("] [", "next / previous section")]),
-        ("change", [("⏎  space", "done (again to undo)"), ("→  l", "into working (max 3)"), ("←", "back to the pile"),
-                    ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
-        ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
-                        ("/", "find  (@tag: just that tag)")]),
-        ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far")] + ([("g", "goals (same keys: a A ⏎ → e ⌫ u)")] if GOALS_ON else []) + [("?", "these keys"), ("esc", "back a page"), ("q", "quit, from anywhere")]),
-        ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
-                         ("^3d ^2w", "in 3 days, 2 weeks"), ("^5/12 ^5/12/27", "day/month(/year)"),
-                         ("^eom ^eoy ^eojul", "end of month / year"), ("15m 2h", "how long it takes"),
-                         ("*weekly *mon *2w", "repeats")]),
-    ]
+    def focus_list(self):
+        """What focus shows: the working to-dos in their order, or (if none) the top of next."""
+        rows = [r[2] for r in board(self.items) if r[0] == "i"]
+        nows = [i for i in rows if i["state"] == "now"]
+        return nows or [i for i in rows if section(i) == "next"][:1]
+
+    def draw_focus(self, put, h, w):
+        """Just what you're working on, each with a timer. ⏎ finishes the first; ⌥↑↓ change the order."""
+        C, s = self.C, self.scr
+        nows = self.focus_list()
+        self.fcur = max(0, min(getattr(self, "fcur", 0), len(nows) - 1))
+        body = max(1, len(nows)) * 3 - 1                  # rows the to-dos take
+        need = len(LOGO) + 2 + body
+        top = max(2, (h - 2 - need) // 2)                   # centred between header and footer
+        y = self.logo(top) + 1 if h - 3 >= need + 2 else max(2, (h - body) // 2)
+        mid = lambda t: max(2, (w - dw(t)) // 2)
+        if not nows: put(y, mid("nothing on. good."), "nothing on. good.", C["dim"])
+        for n, i in enumerate(nows):
+            line = "● " + i["text"]; x = mid(line)
+            if len(nows) > 1 and n == self.fcur: put(y, x - 2, "▍", C["accent"])
+            put(y, x, "● ", C["now"] if i["state"] == "now" else C["next"]); put(y, x + 2, i["text"], curses.A_BOLD)
+            hn = hint(i, "now")
+            if i["state"] == "now":                       # how long you've been on it
+                i.setdefault("now_at", time.time())       # older to-dos: counted from now (not saved)
+                secs = int(time.time() - i["now_at"]); hh, mm, ss = secs // 3600, secs // 60 % 60, secs % 60
+                clock = f"{hh}:{mm:02d}:{ss:02d}" if hh else f"{mm}:{ss:02d}"
+                full = clock + ("  " + hn if hn else ""); x = mid(full)
+                put(y + 1, x, clock, C["now"])
+                if hn: self.put_hint(put, y + 1, x + len(clock) + 2, hn, C["dim"])
+            elif hn: self.put_hint(put, y + 1, mid(hn), hn, C["dim"])
+            y += 3
+        put(h - 1, 2, self.msg or "⏎ finish the first  ⌥↑↓ change the order  esc back", C["accent"] if self.msg else C["dim"])
+        s.refresh()
 
     def draw_cal(self, put, h, w):
         """Month grid. Days with to-dos get a dot; the selected day's to-dos are listed underneath."""
@@ -756,11 +838,10 @@ class App:
         if not todo: put(y, left, "nothing due.", C["dim"])
         for n, i in enumerate(todo[:max(1, h - y - 3)]):
             hot = i["pri"] > 0
-            if n == self.cpick: put(y, left - 2, "↕" if self.grab is i else "▍", C["accent"])
+            if n == self.cpick and len(todo) > 1: put(y, left - 2, "▍", C["accent"])
             put(y, left, "·", C["next"])
             put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], (C["pri"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
-        foot = ("moving it:  ←→ a day  ↑↓ a week  ·  any other key puts it down  ·  esc put back" if self.grab
-                else "←→↑↓ day/week  m move the to-do  tab pick  [ ] month  . today  t home")
+        foot = "←→↑↓ day / week  ⌥ + arrows move the to-do  tab pick  [ ] month  . today  a add"
         put(h - 1, 2, self.msg or foot, C["accent"] if self.msg else C["dim"])
         self.scr.refresh()
 
@@ -770,7 +851,7 @@ class App:
         for y, row in enumerate(lines[:h - 4], 2):
             self.put_parts(y, 4, row, w)
         if len(lines) > h - 4: self.scr.addnstr(h - 2, 4, f"… {len(lines) - (h - 4)} more lines", w - 5, self.C["dim"])
-        self.scr.addnstr(h - 1, 2, self.msg or "← older  → newer  w/esc back", w - 3, self.C["accent"] if self.msg else self.C["dim"])
+        self.scr.addnstr(h - 1, 2, self.msg or "← older  → newer  esc back", w - 3, self.C["accent"] if self.msg else self.C["dim"])
         self.scr.refresh()
 
     def goal_order(self):
@@ -902,7 +983,7 @@ class App:
     def day_todos(self, d):
         """The open to-dos due on day d, most pressing first (the list under the calendar)."""
         return sorted((i for i in self.items if i.get("due") == d.isoformat() and i["state"] != "done"),
-                      key=lambda i: -score(i))
+                      key=lambda i: (-i["pri"], i["created"]))
 
     def logo(self, top, label=None, art=LOGO):
         """Draw the brain centred at row `top`; returns the row below it, or `top` if it doesn't fit."""
@@ -923,7 +1004,9 @@ class App:
         def put(y, x, t, a=0):
             if 0 <= y < h - 1 and x < w - 1: s.addnstr(y, x, t, w - x - 1, a)
         cols, col, used = [], [], 0
-        for name, rows in self.KEYS:                       # pack groups top to bottom, then the next column
+        note = " (run t setup first)" if terminal_needs_setup() else ""
+        keys = [(g, [(k, d + note if "⌥" in k else d) for k, d in rows]) for g, rows in KEYS]
+        for name, rows in keys:                            # pack groups top to bottom, then the next column
             need = len(rows) + 2
             if col and used + need > h - 5: cols.append(col); col, used = [], 0
             col.append((name, rows)); used += need
@@ -960,13 +1043,13 @@ class App:
             if k == "\x1b" and not last: break
 
     def run(self):
-        self.commit(); self.move(0)
+        self.refresh(); self.move(0)                       # opening t changes nothing on disk
         while True:
             self.draw(); self.msg = ""
             self.scr.timeout(1000 if self.focus else -1)  # focus: redraw every second for the timer
             k = self.key()
             if k is None: continue
-            if self.grab and self.grab_keys(k): continue   # moving a to-do: arrows move it, any other key puts it down
+            self.sync()                                    # someone else changed the list? use theirs first
             it = self.sel(); page = max(1, self.scr.getmaxyx()[0] - 6)
             if k == "q": return                            # q quits, whatever page you're on
             if k == "\x1b":                                # esc steps back a page
@@ -974,15 +1057,15 @@ class App:
                 elif self.wk is not None: self.wk = None
                 elif self.focus: self.focus = False
                 elif self.cal: self.cal = False
-                elif self.from_goal and not (self.focus or self.cal): self.back_to_goals()
-                elif self.flt: self.flt = ""; self.commit(); self.move(0)
+                elif self.from_goal: self.back_to_goals()
+                elif self.flt: self.flt = ""; self.refresh(); self.move(0)
             elif k == curses.KEY_RESIZE: pass
             elif k == "t":                                 # home: the plain board, from anywhere
                 self.focus = self.cal = self.gview = False; self.wk = None; self.from_goal = None
-                if self.flt: self.flt = ""; self.commit(); self.move(0)
+                if self.flt: self.flt = ""; self.refresh(); self.move(0)
             elif k == "?":
                 if self.help() == "q": return
-            elif k == "f": self.focus = not self.focus; self.cal = self.gview = False; self.wk = None
+            elif k == "f": self.focus = not self.focus; self.cal = self.gview = False; self.wk = None; self.fcur = 0
             elif k == "c": self.cal = not self.cal; self.focus = self.gview = False; self.wk = None
             elif k == "w": self.wk = None if self.wk is not None else 0; self.focus = self.cal = self.gview = False
             elif k == "g" and not GOALS_ON: pass             # goals are parked
@@ -990,152 +1073,182 @@ class App:
             elif k == "g": self.gview = not self.gview; self.focus = self.cal = False; self.wk = None
             elif self.gview: self.goal_keys(k)
             elif self.wk is not None:
-                if k in (curses.KEY_LEFT, "h", "["): self.wk += 1
-                elif k in (curses.KEY_RIGHT, "l", "]"): self.wk = max(0, self.wk - 1)
-            elif self.cal:
-                d, todo = self.day, self.day_todos(self.day)
-                step = {"MOVE_LEFT": -1, "MOVE_RIGHT": 1, "MOVE_UP": -7, "MOVE_DOWN": 7}
-                if k in step:                              # ⌥ + arrow: move the picked to-do a day / a week
-                    if not todo: self.msg = "nothing due that day to move."; continue
-                    it = todo[min(self.cpick, len(todo) - 1)]
-                    self.snap(); self.day = d + timedelta(step[k]); it["due"] = self.day.isoformat(); self.commit()
-                    self.cpick = self.day_todos(self.day).index(it)
-                    continue
-                if k == "m":                               # pick the day's to-do up to move it
-                    if todo: self.pick_up(todo[min(self.cpick, len(todo) - 1)])
-                    else: self.msg = "nothing due that day to move."
-                    continue
-                if k in ("\t", curses.KEY_BTAB):              # pick the next / previous to-do of the day
-                    if todo: self.cpick = (self.cpick + (1 if k == "\t" else -1)) % len(todo)
-                    continue
-                if k == "u": self.step(True); continue
-                if k in ("r", "\x12"): self.step(False); continue
-                self.cpick = 0
-                if k in (curses.KEY_RIGHT, "l"): self.day = d + timedelta(1)
-                elif k in (curses.KEY_LEFT, "h"): self.day = d - timedelta(1)
-                elif k in (curses.KEY_DOWN, "j"): self.day = d + timedelta(7)
-                elif k in (curses.KEY_UP, "k"): self.day = d - timedelta(7)
-                elif k in ("]", curses.KEY_NPAGE):
-                    nxt = (d.replace(day=1) + timedelta(32)).replace(day=1)
-                    self.day = nxt.replace(day=min(d.day, calendar.monthrange(nxt.year, nxt.month)[1]))
-                elif k in ("[", curses.KEY_PPAGE):
-                    prv = (d.replace(day=1) - timedelta(1)).replace(day=1)
-                    self.day = prv.replace(day=min(d.day, calendar.monthrange(prv.year, prv.month)[1]))
-                elif k in (".", curses.KEY_HOME): self.day = date.today()
-                elif k in ("a", "o"):
-                    t = self.prompt(f"add for {dmy(d.isoformat())}  ", show=True)
-                    if t and t.strip():
-                        new = parse(t); new["due"] = new["due"] or d.isoformat()
-                        self.snap(); self.items.append(new); self.commit()
-            elif self.focus:
-                if k in (" ", "\n", "\r", curses.KEY_ENTER):
-                    nows = [i for i in self.items if i["state"] == "now"]
-                    if nows: self.set_state(nows[0], "done")
-                elif k == "u": self.step(True)
-                elif k in ("r", "\x12"): self.step(False)
-            elif k == "m": self.pick_up(it)
-            elif k in ("MOVE_UP", "MOVE_DOWN") and it:    # ⌥↑ ⌥↓: move it one step straight away
-                if self.rows[self.cur][1] == "done": self.msg = "done items stay in the order you finished them."
-                else:
-                    self.snap()
-                    if not self.shift(-1 if k == "MOVE_UP" else 1): self.undo.pop()
-            elif k in ("j", curses.KEY_DOWN, "\x0e"): self.move(1)
-            elif k in ("k", curses.KEY_UP, "\x10"): self.move(-1)
-            elif k in (curses.KEY_NPAGE, "\x04"): self.move(page)
-            elif k in (curses.KEY_PPAGE, "\x15"): self.move(-page)
+                if k == curses.KEY_LEFT: self.wk += 1
+                elif k == curses.KEY_RIGHT: self.wk = max(0, self.wk - 1)
+            elif self.cal: self.cal_keys(k)
+            elif self.focus: self.focus_keys(k)
+            elif k in ("MOVE_UP", "MOVE_DOWN"): self.move_keys(it, k)
+            elif k in ("j", curses.KEY_DOWN): self.move(1)
+            elif k in ("k", curses.KEY_UP): self.move(-1)
+            elif k == curses.KEY_NPAGE: self.move(page)
+            elif k == curses.KEY_PPAGE: self.move(-page)
             elif k == curses.KEY_HOME: self.cur = 0; self.move(0)
             elif k == curses.KEY_END: self.cur = len(self.rows); self.move(len(self.rows))
             elif k == "]": self.jump(1)
             elif k == "[": self.jump(-1)
-            elif k in ("a", "o", "A", "O"):
-                under = it if k in "AO" else None
-                if k in "AO" and not under: continue
+            elif k in ("a", "A"):
+                if k == "A" and not it: continue
+                under = it["id"] if k == "A" else None
                 pre = self.flt + " " if self.from_goal and not under else ""        # in a goal: its tag already there
-                t = self.prompt(f"add inside “{under['text'][:30]}”  " if under else "add  ", pre, show=True)
+                t = self.prompt(f"add inside “{clip(it['text'], 30)}”  " if under else "add  ", pre, show=True)
                 if t and t.strip():
-                    new = parse(t)
-                    if under: new["parent"] = under["id"]
-                    self.snap(); self.items.append(new); self.commit()
-                    self.cur = next((n for n, r in enumerate(self.rows) if r[0] == "i" and r[2] is new), self.cur)
+                    self.sync(); new = parse(t)
+                    if under: new["parent"] = under
+                    self.snap(); self.items.append(new); self.commit(); self.find(new["id"])
             elif k == "/":
                 t = self.prompt("find  ", self.flt)
-                if t is not None: self.flt = t.lower().strip(); self.from_goal = None; self.commit(); self.cur = 0; self.move(0)
+                if t is not None: self.flt = t.lower().strip(); self.from_goal = None; self.refresh(); self.cur = 0; self.move(0)
             elif k == "u": self.step(True)
-            elif k in ("r", "\x12"): self.step(False)
+            elif k == "r": self.step(False)
             elif it is None: continue
             elif k in (" ", "\n", "\r", curses.KEY_ENTER): self.set_state(it, "done")
-            elif k in ("l", curses.KEY_RIGHT):
+            elif k == curses.KEY_RIGHT:
                 if it["state"] != "now": self.set_state(it, "now")
             elif k == curses.KEY_LEFT and self.from_goal: self.back_to_goals()   # ← out of a goal's to-dos
-            elif k in ("h", curses.KEY_LEFT):
+            elif k == curses.KEY_LEFT:
                 if it["state"] != "open": self.set_state(it, it["state"])   # toggling back = open
             elif k == "b": self.set_state(it, "blocked")
-            elif k in ("\t", curses.KEY_BTAB, ">", "<"):
-                me = self.rows[self.cur]
-                if k in ("\t", ">"):                           # nest under the item above at my level
-                    above = None
-                    for r in reversed(self.rows[:self.cur]):
-                        if r[0] != "i": continue
-                        if r[3] < me[3]: break
-                        if r[3] == me[3]: above = r[2]; break
-                    if not above: self.msg = "nothing above to nest under."; continue
-                    self.snap(); it["parent"] = above["id"]
-                else:
-                    if not it.get("parent"): continue
-                    up = next((i for i in self.items if i["id"] == it["parent"]), None)
-                    self.snap(); it["parent"] = up.get("parent") if up else None
-                self.commit(); self.cur = next(n for n, r in enumerate(self.rows) if r[0] == "i" and r[2] is it)
-            elif isinstance(k, str) and k in "123+=-_" and len(k) == 1:
+            elif k in ("\t", curses.KEY_BTAB): self.nest(it, k == "\t")
+            elif isinstance(k, str) and len(k) == 1 and k in "123+-":
                 self.snap()
                 if k in "123": it["pri"] = 0 if it["pri"] == int(k) else int(k)
-                else: it["pri"] = max(0, min(3, it["pri"] + (1 if k in "+=" else -1)))
-                self.commit(); self.cur = next(n for n, r in enumerate(self.rows) if r[0] == "i" and r[2] is it)
-            elif k in ("x", "d", "\x7f", "\b", curses.KEY_BACKSPACE, curses.KEY_DC):
+                else: it["pri"] = max(0, min(3, it["pri"] + (1 if k == "+" else -1)))
+                self.commit(); self.find(it["id"])
+            elif k in ("x", "\x7f", "\b", curses.KEY_BACKSPACE, curses.KEY_DC):
                 fam = family(self.items, it)
                 self.snap(); self.items = [i for i in self.items if i not in fam]
                 self.commit(); self.move(0)
                 self.msg = f"dropped{f' with {len(fam) - 1} inside' if len(fam) > 1 else ''}. u to undo."
-            elif k == "e":
-                raw = ("!" * it["pri"] + " " if it["pri"] else "") + it["text"] + "".join(f" @{t}" for t in it["tags"]) \
-                      + (f" ^{dmy(it['due'])}" if it["due"] else "") + (f" {it['est']}m" if it.get("est") else "") \
-                      + (f" *{every_words(it['every'])}" if it.get("every") else "")
-                t = self.prompt("edit  ", raw, show=True)
-                if t and t.strip():
-                    self.snap(); new = parse(t)
-                    for f in ("text", "pri", "tags", "due", "est", "every"): it[f] = new[f]
-                    self.commit()
+            elif k == "e": self.edit(it)
 
+    def nest(self, it, inward):
+        """Tab: nest under the to-do just above it in the same section. ⇧Tab: one level out."""
+        me = self.rows[self.cur]
+        if inward:
+            above = None
+            for r in reversed(self.rows[:self.cur]):
+                if r[0] != "i" or r[1] != me[1]: break     # only within the same section
+                if r[3] < me[3]: break
+                if r[3] == me[3]: above = r[2]; break
+            if not above: self.msg = "nothing above it in this section to nest under."; return
+            self.snap(); it["parent"] = above["id"]
+        else:
+            if not it.get("parent"): return
+            up = next((i for i in self.items if i["id"] == it["parent"]), None)
+            self.snap(); it["parent"] = up.get("parent") if up else None
+        self.commit(); self.find(it["id"])
+
+    def edit(self, it):
+        raw = ("!" * it["pri"] + " " if it["pri"] else "") + it["text"] + "".join(f" @{t}" for t in it["tags"]) \
+              + (f" ^{dmy(it['due'])}" if it["due"] else "") + (f" *{every_words(it['every'])}" if it.get("every") else "")
+        t = self.prompt("edit  ", raw, show=True)
+        if not t or not t.strip() or t == raw: return      # nothing changed: no undo step either
+        self.sync(); it = self.find(it["id"])
+        if not it: return
+        new = parse(t)
+        if all(it.get(f) == new[f] for f in ("text", "pri", "tags", "due", "every")): return
+        self.snap()
+        for f in ("text", "pri", "tags", "due", "every"): it[f] = new[f]
+        self.commit(); self.find(it["id"])
+
+    def focus_keys(self, k):
+        nows = self.focus_list()
+        if k in (" ", "\n", "\r", curses.KEY_ENTER):      # finish the first one
+            if nows: self.set_state(nows[0], "done")
+        elif k in (curses.KEY_UP, "k"): self.fcur = max(0, self.fcur - 1)
+        elif k in (curses.KEY_DOWN, "j"): self.fcur = min(len(nows) - 1, self.fcur + 1)
+        elif k in ("MOVE_UP", "MOVE_DOWN") and nows and nows[0]["state"] == "now":
+            it = nows[self.fcur]
+            self.snap()
+            if self.shift(it, -1 if k == "MOVE_UP" else 1):
+                self.commit(); self.fcur = self.focus_list().index(it)
+            else: self.undo.pop()
+        elif k == "u": self.step(True)
+        elif k == "r": self.step(False)
+
+    def cal_keys(self, k):
+        d, todo = self.day, self.day_todos(self.day)
+        step = {"MOVE_LEFT": -1, "MOVE_RIGHT": 1, "MOVE_UP": -7, "MOVE_DOWN": 7}
+        if k in step:                                      # ⌥ + arrow: move the picked to-do a day / a week
+            if not todo: self.msg = "nothing due that day to move."; return
+            it = todo[min(self.cpick, len(todo) - 1)]
+            self.snap(); self.day = d + timedelta(step[k]); it["due"] = self.day.isoformat()
+            if it["state"] == "now": it["state"] = "open"; it.pop("now_at", None)   # a new day: no longer working
+            self.commit(); self.cpick = self.day_todos(self.day).index(it)
+            self.msg = f"moved to {short_date(it['due'])}. u to undo."
+            return
+        if k in ("\t", curses.KEY_BTAB):                  # pick the next / previous to-do of the day
+            if todo: self.cpick = (self.cpick + (1 if k == "\t" else -1)) % len(todo)
+            return
+        if k == "u": self.step(True); return
+        if k == "r": self.step(False); return
+        self.cpick = 0
+        if k == curses.KEY_RIGHT: self.day = d + timedelta(1)
+        elif k == curses.KEY_LEFT: self.day = d - timedelta(1)
+        elif k == curses.KEY_DOWN: self.day = d + timedelta(7)
+        elif k == curses.KEY_UP: self.day = d - timedelta(7)
+        elif k in ("]", curses.KEY_NPAGE):
+            nxt = (d.replace(day=1) + timedelta(32)).replace(day=1)
+            self.day = nxt.replace(day=min(d.day, calendar.monthrange(nxt.year, nxt.month)[1]))
+        elif k in ("[", curses.KEY_PPAGE):
+            prv = (d.replace(day=1) - timedelta(1)).replace(day=1)
+            self.day = prv.replace(day=min(d.day, calendar.monthrange(prv.year, prv.month)[1]))
+        elif k in (".", curses.KEY_HOME): self.day = date.today()
+        elif k == "a":
+            t = self.prompt(f"add for {dmy(d.isoformat())}  ", show=True)
+            if t and t.strip():
+                self.sync(); new = parse(t); new["due"] = new["due"] or d.isoformat()
+                self.snap(); self.items.append(new); self.commit()
+
+
+def keys_text():
+    """Every key, as plain text (for t help)."""
+    out = []
+    for group, rows in KEYS:
+        out.append(f"\n{group}")
+        out += [f"  {k:<22}{d}" for k, d in rows]
+    return "\n".join(out)
 
 def main():
     args = sys.argv[1:]
-    if not args:
-        os.environ.setdefault("ESCDELAY", "25")  # snappy esc
-        curses.wrapper(lambda s: App(s).run())
-    elif args == ["ls"]:
-        print_board(load())
-    elif args[0] == "week" and len(args) <= 2 and (len(args) == 1 or args[1].isdigit()):
-        print()
-        for row in week_lines(load(), int(args[1]) if len(args) > 1 else 0, load_goals() if GOALS_ON else ()):
-            print("  " + "".join(t for t, _ in row))
-        print()
-    elif args == ["goals"] and not GOALS_ON:
-        print("\n  goals are parked for now.\n")
-    elif args == ["goals"]:
-        items, goals = load(), load_goals()
-        if not goals: print("\n  no goals yet. open t and press g, then a to add one.\n")
-        for g in [g for g in goals if not g.get("done_at")]:
-            opened, done, last = goal_stats(items, g)
-            print(f"\n  {g['name']}  @{g['tag']}  ({len(opened)} open, {done} done"
-                  + (f", last {last}d ago)" if last is not None else ")"))
-            for i in opened[:3]: print(f"      · {i['text']}")
-        for g in [g for g in goals if g.get("done_at")]:
-            print(f"\n  ✓ {g['name']}  achieved {dmy(date.fromtimestamp(g['done_at']).isoformat())}")
-        print()
-    elif args[0] in ("-h", "--help", "help"):
-        print(__doc__.strip())
-    else:
-        items = load(); new = parse(" ".join(args)); items.append(new); save(items)
-        print(f"  + {new['text']}  → {LABEL[section(new)]}")
+    try:
+        if not args:
+            os.environ.setdefault("ESCDELAY", "25")  # snappy esc
+            load()                                   # a damaged list stops here, before anything is drawn
+            curses.wrapper(lambda s: App(s).run())
+        elif args == ["ls"]:
+            print_board(load())
+        elif args[0] == "week" and len(args) <= 2 and (len(args) == 1 or args[1].isdigit()):
+            print()
+            for row in week_lines(load(), int(args[1]) if len(args) > 1 else 0, (load_goals() or []) if GOALS_ON else ()):
+                print("  " + "".join(t for t, _ in row))
+            print()
+        elif args == ["setup"]:
+            setup_terminal()
+        elif args == ["goals"] and not GOALS_ON:
+            print("\n  goals are parked for now.\n")
+        elif args == ["goals"]:
+            items, goals = load(), load_goals() or []
+            if not goals: print("\n  no goals yet. open t and press g, then a to add one.\n")
+            for g in [g for g in goals if not g.get("done_at")]:
+                opened, done, last = goal_stats(items, g)
+                print(f"\n  {g['name']}  @{g['tag']}  ({len(opened)} open, {done} done"
+                      + (f", last {last}d ago)" if last is not None else ")"))
+                for i in opened[:3]: print(f"      · {i['text']}")
+            for g in [g for g in goals if g.get("done_at")]:
+                print(f"\n  ✓ {g['name']}  achieved {dmy(date.fromtimestamp(g['done_at']).isoformat())}")
+            print()
+        elif args[0] in ("-h", "--help", "help") and len(args) == 1:
+            print(__doc__.strip()); print(keys_text()); print()
+        else:
+            text = " ".join(args)
+            items = load(); new = parse(text); items.append(new); save(items)
+            print(f"  + {new['text']}  → {LABEL[section(new)]}")
+            for w in unread(text): print(f"  couldn't read {w}: kept it in the text.")
+    except Damaged as e:
+        print(f"\n  brain can't read your list, so it hasn't touched it:\n    {DB}\n    ({e})"
+              f"\n  copies from the last few days are in {BACKUPS}\n", file=sys.stderr)
+        sys.exit(1)
 
 if __name__ == "__main__":
     main()
