@@ -1238,26 +1238,33 @@ class App:
         try:
             with open(CONFIG) as f: cfg = json.load(f)
         except (FileNotFoundError, json.JSONDecodeError): pass
-        def ask(question, hint):
+        def ask(question, hint, note=None, live=False, longest=30):
+            """A question with a › input. `note`: a tip under it; `live`: once typing, show how it's read."""
             for yy in range(y, h): s.move(yy, 0); s.clrtoeol()
             s.addnstr(y, mid(question), question, w - 3, curses.A_BOLD)
             s.addnstr(h - 2, mid(hint), hint, w - 3, C["dim"])
             buf = ""; _cursor(1)
             while True:
-                s.move(y + 2, 0); s.clrtoeol()
+                s.move(y + 2, 0); s.clrtoeol(); s.move(y + 4, 0); s.clrtoeol()
+                if live and buf.strip():                   # how it will be read: the shortcuts, as you type
+                    parts = preview(buf); line = "  ".join(t for t, _ in parts); px = mid(line)
+                    for t, kd in parts:
+                        s.addnstr(y + 4, px, t, max(0, w - px - 1), self.kattr(kd, t)); px += dw(t) + 2
+                elif note: s.addnstr(y + 4, mid(note), note, w - 3, C["dim"])
                 x = (w - max(12, dw(buf) + 2)) // 2
                 s.addnstr(y + 2, x, "› " + buf, w - x - 1, C["pink"]); s.move(y + 2, min(w - 1, x + 2 + dw(buf))); s.refresh()
                 k = self.key()
                 if k in ("\n", "\r", curses.KEY_ENTER): break
                 if k == "\x1b": buf = None; break
                 if k in ("\x7f", "\b", curses.KEY_BACKSPACE): buf = buf[:-1]
-                elif isinstance(k, str) and len(k) == 1 and k.isprintable() and len(buf) < 30: buf += k
+                elif isinstance(k, str) and len(k) == 1 and k.isprintable() and len(buf) < longest: buf += k
             _cursor(0); return buf
         name = ask("what should I call you?", "type a name and press ⏎  ·  ⏎ to skip  ·  esc to leave")
         if name is None: return
         if name.strip(): cfg["name"] = self.name = name.strip()
         save_config(cfg)
-        first = ask("what's the first thing on your to-do list?", "e.g.  call mum ^fri @family   ·   ⏎ to skip  ·  esc to leave")
+        first = ask("what's the first thing on your to-do list?", "e.g.  call mum ^fri @family   ·   ⏎ to skip  ·  esc to leave",
+                    note="say when with ^   ^today  ^tom  ^fri  ^3d  ^5/12", live=True, longest=60)
         if first is None: return
         added = None
         if first.strip():                                  # their first to-do, so the board isn't empty
