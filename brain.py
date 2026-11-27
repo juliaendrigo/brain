@@ -19,7 +19,8 @@ Quick-add syntax (anywhere in the text):
   t goals           your goals, and the to-dos moving each one
 
 Goals: press g. Each goal has a tag; every to-do with that tag counts towards it.
-The board's keys work on goals too: a adds a goal, A adds a to-do inside it, e, ⌫, ⌥↑↓, u.
+The board's keys work on goals too: a adds a goal, A adds a to-do inside it, ⏎ marks it
+achieved, → shows its to-dos, e, ⌫, ⌥↑↓, u.
 """
 import calendar, collections, curses, json, os, re, sys, time, uuid, zlib
 from datetime import date, timedelta
@@ -296,7 +297,9 @@ def week_lines(items, back=0, goals=()):
         row = []
         for t, n in tags: row += [("@" + t, "tag"), (f" {n}   ", "dim")]
         L.append(row)
-    moved = [g["name"] for g in goals if any(g["tag"] in i["tags"] for i in done)]
+    won = [g["name"] for g in goals if lo <= g.get("done_at", 0) < hi]
+    if won: L.append([("goal achieved: ", "dim"), (" · ".join(won), "done")])
+    moved = [g["name"] for g in goals if g["name"] not in won and any(g["tag"] in i["tags"] for i in done)]
     if moved: L.append([("goals moved: ", "dim"), (" · ".join(moved), "done")])
     if not done:
         L += [[], [("nothing finished. some weeks are like that.", "dim")]]
@@ -340,22 +343,28 @@ class App:
         except (FileNotFoundError, json.JSONDecodeError, KeyError): pass
         self.cal, self.day = False, date.today()
         self.quote = QUOTES[date.today().toordinal() % len(QUOTES)]
-        _cursor(0); curses.use_default_colors()
-        dim = 8 if curses.COLORS >= 16 else 7
-        if curses.COLORS >= 256:
-            # soft xterm-256 shades: steel blue, amber, rose, leaf, grey, teal, dusty pink
-            pal = [67, 179, 167, 107, 243, 73, 175]
-        else:
-            pal = [4, 3, 1, 2, dim, 6, 5]
-        for n, c in enumerate(pal, 1): curses.init_pair(n, c, -1)
-        # tags: each name always gets the same soft tint (plain grey on small palettes)
-        tints = [67, 108, 138, 143, 103, 73, 137, 96] if curses.COLORS >= 256 else [dim]
-        for n, c in enumerate(tints, 8): curses.init_pair(n, c, -1)
-        self.tints = [curses.color_pair(n) for n in range(8, 8 + len(tints))]
-        self.C = {"accent": curses.color_pair(1), "now": curses.color_pair(2),
-                  "blocked": curses.color_pair(3), "done": curses.color_pair(4),
-                  "dim": curses.color_pair(5), "next": curses.color_pair(6),
-                  "later": curses.color_pair(5), "pink": curses.color_pair(7)}
+        _cursor(0)
+        try:
+            curses.use_default_colors()
+            dim = 8 if curses.COLORS >= 16 else 7
+            if curses.COLORS >= 256:
+                # soft xterm-256 shades: steel blue, amber, rose, leaf, grey, teal, dusty pink
+                pal = [67, 179, 167, 107, 243, 73, 175]
+            else:
+                pal = [4, 3, 1, 2, dim, 6, 5]
+            for n, c in enumerate(pal, 1): curses.init_pair(n, c, -1)
+            # tags: each name always gets the same soft tint (plain grey on small palettes)
+            tints = [67, 108, 138, 143, 103, 73, 137, 96] if curses.COLORS >= 256 else [dim]
+            for n, c in enumerate(tints, 8): curses.init_pair(n, c, -1)
+            self.tints = [curses.color_pair(n) for n in range(8, 8 + len(tints))]
+            self.C = {"accent": curses.color_pair(1), "now": curses.color_pair(2),
+                      "blocked": curses.color_pair(3), "done": curses.color_pair(4),
+                      "dim": curses.color_pair(5), "next": curses.color_pair(6),
+                      "later": curses.color_pair(5), "pink": curses.color_pair(7)}
+        except curses.error:                              # a terminal without colours: plain text, still works
+            plain = {k: 0 for k in ("accent", "now", "blocked", "done", "next", "pink")}
+            self.C = {**plain, "dim": curses.A_DIM, "later": curses.A_DIM}
+            self.tints = [0]
 
     def commit(self):
         save(self.items); self.rows = board(self.items, self.flt)
@@ -605,7 +614,10 @@ class App:
                     late = days_left(x) is not None and days_left(x) < 0 and sec != "done"
                     self.put_hint(put, y, w - len(hn) - 2, hn, C["blocked"] if late else C["dim"])
             y += 1
-        if not self.rows:
+        if not self.rows and self.flt:
+            for n, line in enumerate((f"nothing matches /{self.flt}.", "esc clears the search.")):
+                put(h // 2 - 1 + n, max(2, (w - len(line)) // 2), line, C["dim"])
+        elif not self.rows:
             block = len(LOGO) + 3 + 4                           # brain, label, the hints and the quote
             y = self.logo(max(2, (h - 2 - block) // 2), "brain")
             for line in ("empty. press a to add, or enjoy it.", "? for all the keys"):
@@ -622,7 +634,7 @@ class App:
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
         ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
                         ("/", "find  (@tag: just that tag)")]),
-        ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("g", "goals (same keys: a A e ⌫ ⌥↑↓ u)"), ("?", "these keys"), ("esc", "back a page"), ("q", "quit, from anywhere")]),
+        ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("g", "goals (same keys: a A ⏎ → e ⌫ u)"), ("?", "these keys"), ("esc", "back a page"), ("q", "quit, from anywhere")]),
         ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
                          ("^3d ^2w", "in 3 days, 2 weeks"), ("^5/12 ^5/12/27", "day/month(/year)"),
                          ("^eom ^eoy ^eojul", "end of month / year"), ("15m 2h", "how long it takes"),
@@ -681,8 +693,13 @@ class App:
         self.scr.addnstr(h - 1, 2, self.msg or "← older  → newer  w/esc back", w - 3, self.C["now"] if self.msg else self.C["dim"])
         self.scr.refresh()
 
+    def goal_order(self):
+        """Goals as shown: the ones you're working towards (your order), then the achieved ones (oldest first)."""
+        active = [g for g in self.goals if not g.get("done_at")]
+        return active + sorted((g for g in self.goals if g.get("done_at")), key=lambda g: g["done_at"])
+
     def draw_goals(self, h, w):
-        """Each goal, its tag, how it's moving, and the next few to-dos for it."""
+        """Each goal, its tag, how it's moving, and the next few to-dos for it; achieved ones underneath."""
         s, C = self.scr, self.C
         put = lambda y, x, t, a=0: s.addnstr(y, x, t, max(0, w - x - 1), a) if 2 <= y < h - 1 else None
         if not self.goals:
@@ -690,10 +707,15 @@ class App:
                                       "   every to-do tagged @marathon then counts towards it.")):
                 put(4 + n, 4, line, C["dim"])
             put(h - 1, 2, self.msg or "a add goal  u undo  t home", C["now"] if self.msg else C["dim"]); s.refresh(); return
-        self.gcur = max(0, min(self.gcur, len(self.goals) - 1))
-        rows = []                                          # (goal index, kind, data)
-        for n, g in enumerate(self.goals):
+        order = self.goal_order()
+        self.gcur = max(0, min(self.gcur, len(order) - 1))
+        rows, n_done = [], sum(1 for g in order if g.get("done_at"))   # (index in order, kind, data)
+        for n, g in enumerate(order):
             opened, done, last = goal_stats(self.items, g)
+            if g.get("done_at"):
+                if n == len(order) - n_done: rows.append((None, "head", n_done))
+                rows.append((n, "won", (g, opened, done)))
+                continue
             rows.append((n, "goal", (g, opened, done, last)))
             for i in opened[:3]: rows.append((n, "todo", i))
             rows.append((n, "gap", None))
@@ -705,52 +727,65 @@ class App:
         if last_row >= top + view: top = min(first, last_row - view + 1)
         self.gtop = top
         y = 2
+        def right(y, g, info, minx):
+            tag = "@" + g["tag"]; x = max(minx, w - len(info) - len(tag) - 5)
+            put(y, x, tag, self.tag_attr(g["tag"])); put(y, x + len(tag) + 2, info, C["dim"])
         for n, kind, data in rows[top:top + view]:
-            if kind == "goal":
+            on = n == self.gcur
+            if kind == "head":
+                put(y, 2, "achieved", C["done"] | curses.A_BOLD); put(y, 11, str(data), C["dim"])
+            elif kind == "won":
+                g, opened, done = data
+                put(y, 2, "▍" if on else " ", C["accent"]); put(y, 4, "✓", C["done"])
+                put(y, 6, g["name"], C["dim"] | (curses.A_BOLD if on else 0))
+                info = f"achieved {dmy(date.fromtimestamp(g['done_at']).isoformat())} · {done} to-do{'s' * (done != 1)}"
+                right(y, g, info + (f" · {len(opened)} still open" if opened else ""), 8 + len(g["name"]))
+            elif kind == "goal":
                 g, opened, done, last = data
-                on = n == self.gcur
                 moving = last is not None and last <= 30
                 mark, attr = ("●", C["done"]) if moving else ("●", C["next"]) if opened else ("○", C["dim"])
                 put(y, 2, "▍" if on else " ", C["accent"]); put(y, 4, mark, attr)
                 put(y, 6, g["name"], curses.A_BOLD if on else 0)
                 info = f"{len(opened)} open · {done} done" + (f" · last {last}d ago" if last is not None else "")
-                if not opened and not done: info = "nothing on it yet"
-                tag = "@" + g["tag"]
-                x = max(8 + len(g["name"]), w - len(info) - len(tag) - 5)
-                put(y, x, tag, self.tag_attr(g["tag"])); put(y, x + len(tag) + 2, info, C["dim"])
+                right(y, g, info if opened or done else "nothing on it yet", 8 + len(g["name"]))
             elif kind == "todo":
                 put(y, 8, "· ", C["next"]); put(y, 10, data["text"], C["dim"])
-                hn = hint(data, section(data)).replace("@" + self.goals[n]["tag"], "").strip()
+                hn = hint(data, section(data)).replace("@" + order[n]["tag"], "").strip()
                 if hn and 12 + len(data["text"]) + len(hn) < w: put(y, w - len(hn) - 3, hn, C["dim"])
             y += 1
-        foot = "a add goal  A add a to-do to it  ⏎ its to-dos  e edit  ⌫ drop  ⌥↑↓ reorder  t home"
-        put(h - 1, 2, self.msg or foot, C["now"] if self.msg else C["dim"]); s.addnstr(h - 1, 2, self.msg or foot, w - 3, C["now"] if self.msg else C["dim"])
+        foot = "a add goal  A add a to-do  ⏎ achieved  → its to-dos  e edit  ⌫ drop  t home"
+        s.addnstr(h - 1, 2, self.msg or foot, w - 3, C["now"] if self.msg else C["dim"])
         s.refresh()
 
     def goal_keys(self, k):
-        """The board's keys, on goals: a adds one, A adds a to-do inside it, e edits, ⌫ drops (u undoes)."""
-        g = self.goals[self.gcur] if self.goals else None
-        last, page = len(self.goals) - 1, max(1, self.scr.getmaxyx()[0] // 4)
+        """The board's keys, on goals: a adds one, A a to-do inside it, ⏎ achieved, e edits, ⌫ drops (u undoes)."""
+        order = self.goal_order()
+        g = order[self.gcur] if order and self.gcur < len(order) else None
+        last, page = len(order) - 1, max(1, self.scr.getmaxyx()[0] // 4)
+        follow = lambda: setattr(self, "gcur", self.goal_order().index(g))   # keep the cursor on this goal
         if k in ("j", curses.KEY_DOWN, "\x0e"): self.gcur = min(last, self.gcur + 1)
         elif k in ("k", curses.KEY_UP, "\x10"): self.gcur = max(0, self.gcur - 1)
         elif k in (curses.KEY_NPAGE, "\x04"): self.gcur = min(last, self.gcur + page)
         elif k in (curses.KEY_PPAGE, "\x15"): self.gcur = max(0, self.gcur - page)
         elif k == curses.KEY_HOME: self.gcur = 0
         elif k == curses.KEY_END: self.gcur = max(0, last)
-        elif k == "u": self.step(True)
-        elif k in ("r", "\x12"): self.step(False)
+        elif k in ("u", "r", "\x12"):                      # undo / redo, cursor stays on the same goal
+            gid = g["id"] if g else None; self.step(k == "u")
+            ids = [x["id"] for x in self.goal_order()]
+            if gid in ids: self.gcur = ids.index(gid)
         elif k in ("a", "o"):
             t = self.prompt("add goal  ", "")
             if t and t.strip():
                 ng = parse_goal(t); ng["id"], ng["created"] = uuid.uuid4().hex[:8], time.time()
-                self.snap(); self.goals.append(ng); self.commit(); self.gcur = len(self.goals) - 1
+                self.snap(); self.goals.append(ng); self.commit(); g = ng; follow()
                 self.msg = f"to-dos tagged @{ng['tag']} now count towards it."
         elif not g: return
-        elif k in ("MOVE_UP", "MOVE_DOWN"):
+        elif k in ("MOVE_UP", "MOVE_DOWN"):                # reorder the goals you're working towards
             j = self.gcur + (-1 if k == "MOVE_UP" else 1)
-            if 0 <= j <= last:
-                self.snap(); self.goals[self.gcur], self.goals[j] = self.goals[j], self.goals[self.gcur]
-                self.gcur = j; self.commit()
+            if 0 <= j <= last and not g.get("done_at") and not order[j].get("done_at"):
+                a, b = self.goals.index(g), self.goals.index(order[j])
+                self.snap(); self.goals[a], self.goals[b] = self.goals[b], self.goals[a]
+                self.commit(); follow()
         elif k in ("A", "O"):
             t = self.prompt(f"add inside “{g['name'][:30]}”  ", f"@{g['tag']} ", show=True)
             if t and t.strip():
@@ -763,7 +798,17 @@ class App:
         elif k in ("x", "d", "\x7f", "\b", curses.KEY_BACKSPACE, curses.KEY_DC):
             self.snap(); self.goals.remove(g); self.commit()
             self.msg = "dropped (its to-dos stay). u to undo."
-        elif k in ("\n", "\r", curses.KEY_ENTER, " ", "l", "n", curses.KEY_RIGHT):   # into it: the board, just its to-dos
+        elif k in ("\n", "\r", curses.KEY_ENTER, " "):    # achieved (again: back to working on it)
+            self.snap()
+            if g.get("done_at"):
+                g.pop("done_at"); self.msg = "back to working on it."
+            else:
+                g["done_at"] = time.time(); still = len(goal_stats(self.items, g)[0])
+                self.msg = "✓ achieved." + (f" {still} to-do{'s' * (still != 1)} still open for it." if still else "") + " u to undo."
+            self.commit(); follow()
+        elif k in ("l", "n", curses.KEY_RIGHT):            # into it: the board, just its open to-dos
+            if not goal_stats(self.items, g)[0]:
+                self.msg = f"nothing open for @{g['tag']}. A to add one."; return
             self.gview = False; self.flt = "@" + g["tag"]; self.commit(); self.cur = 0; self.move(0)
 
     def day_todos(self, d):
@@ -973,11 +1018,13 @@ def main():
     elif args == ["goals"]:
         items, goals = load(), load_goals()
         if not goals: print("\n  no goals yet. open t and press g, then a to add one.\n")
-        for g in goals:
+        for g in [g for g in goals if not g.get("done_at")]:
             opened, done, last = goal_stats(items, g)
             print(f"\n  {g['name']}  @{g['tag']}  ({len(opened)} open, {done} done"
                   + (f", last {last}d ago)" if last is not None else ")"))
             for i in opened[:3]: print(f"      · {i['text']}")
+        for g in [g for g in goals if g.get("done_at")]:
+            print(f"\n  ✓ {g['name']}  achieved {dmy(date.fromtimestamp(g['done_at']).isoformat())}")
         print()
     elif args[0] in ("-h", "--help", "help"):
         print(__doc__.strip())

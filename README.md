@@ -70,6 +70,7 @@ Press `g`, then `a` to add a goal with a tag, e.g. `run a marathon @marathon`.
 Every to-do tagged `@marathon` then counts towards it. The goals page shows how
 many are open and done, when you last moved it, and the next few to-dos.
 The same keys as the board work here: `A` adds a to-do inside the selected goal,
-`e` edits it, `⌫` drops it (`u` undoes), `⌥↑` `⌥↓` reorder, and `⏎` shows just its to-dos.
+`⏎` marks it achieved (it moves to an "achieved" list that stays), `→` shows just its
+to-dos, `e` edits it, `⌫` drops it (`u` undoes), and `⌥↑` `⌥↓` reorder.
 
 Your list is saved on your own computer in `~/.local/share/brain/todos.json`.
