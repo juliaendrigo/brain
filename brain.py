@@ -278,6 +278,7 @@ def hint(it, sec):
     d, bits = days_left(it), ["@" + t for t in it["tags"]]
     if it.get("est"): bits.append(f"{it['est']}m" if it["est"] < 60 else f"{it['est'] // 60}h")
     if it.get("every"): bits.append("↻ " + every_words(it["every"]))
+    if it.get("note"): bits.append("✎")
     if sec == "later" and age(it) > 21: bits.append("drop?")
     if d is not None and sec != "done":
         bits.append(f"{-d}d late" if d < 0 else "today" if d == 0 else "tom" if d == 1
@@ -543,6 +544,7 @@ class App:
             base = date.fromisoformat(it["due"]) if it.get("due") else date.today()
             nxt = {"id": uuid.uuid4().hex[:8], "created": time.time(), "state": "open", "text": it["text"],
                    "pri": it["pri"], "tags": list(it["tags"]), "est": it.get("est"), "every": it["every"],
+                   **({"note": it["note"]} if it.get("note") else {}),
                    "due": next_due(it["every"], base).isoformat()}
             if it.get("parent"): nxt["parent"] = it["parent"]
             self.items.append(nxt); it["next_id"] = nxt["id"]
@@ -635,9 +637,9 @@ class App:
     KEYS = [                                              # (group, [(keys, what)])
         ("move", [("↑ ↓  j k", "up / down"), ("⌥↑ ⌥↓  K J", "move the to-do itself"), ("PgUp PgDn", "page"),
                   ("Home End", "top / bottom"), ("] [", "next / previous section")]),
-        ("change", [("⏎  space", "done (again to undo)"), ("→  n", "into working (max 3)"), ("←", "back to the pile"),
+        ("change", [("⏎  space", "done (again to undo)"), ("→  l", "into working (max 3)"), ("←", "back to the pile"),
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
-        ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
+        ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("n", "note: write / edit it"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
                         ("/", "find  (@tag: just that tag)")]),
         ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("g", "goals (same keys: a A ⏎ → e ⌫ u)"), ("?", "these keys"), ("esc", "back a page"), ("q", "quit, from anywhere")]),
         ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
@@ -811,11 +813,67 @@ class App:
                 g["done_at"] = time.time(); still = len(goal_stats(self.items, g)[0])
                 self.msg = "✓ achieved." + (f" {still} to-do{'s' * (still != 1)} still open for it." if still else "") + " u to undo."
             self.commit(); follow()
-        elif k in ("l", "n", curses.KEY_RIGHT):            # into it: the board, just its open to-dos
+        elif k in ("l", curses.KEY_RIGHT):                 # into it: the board, just its open to-dos
             if not goal_stats(self.items, g)[0]:
                 self.msg = f"nothing open for @{g['tag']}. A to add one."; return
             self.gview = False; self.flt = "@" + g["tag"]; self.from_goal = g["id"]
             self.commit(); self.cur = 0; self.move(0)
+
+    def edit_note(self, it):
+        """A small full-screen editor for the to-do's note. Opens with the note as it is; esc saves and closes."""
+        s, C = self.scr, self.C
+        lines = (it.get("note") or "").split("\n")
+        r, c, top = len(lines) - 1, len(lines[-1]), 0
+        _cursor(1)
+        while True:
+            h, w = s.getmaxyx(); W = max(10, w - 8); body = max(1, h - 6)
+            vis = []                                       # (line, start): each line wrapped to the width
+            for i, line in enumerate(lines):
+                for k in range(0, max(1, len(line)), W) if line else [0]: vis.append((i, k))
+            cur = max(n for n, (i, k) in enumerate(vis) if i == r and k <= c)
+            if c and c == len(lines[r]) and c % W == 0 and vis[cur][1] == c: cur -= 1   # end of a full row
+            top = min(max(top, cur - body + 1), cur)
+            s.erase()
+            s.addnstr(1, 3, "▍note", w - 4, C["pink"] | curses.A_BOLD)
+            s.addnstr(1, 10, it["text"], max(0, w - 12), C["dim"])
+            for y, (i, k) in enumerate(vis[top:top + body], 3):
+                s.addnstr(y, 4, lines[i][k:k + W], w - 5)
+            s.addnstr(h - 1, 2, "esc save & close  ⏎ new line  ^K clear the line  (empty = no note)", w - 3, C["dim"])
+            i, k = vis[cur]; s.move(3 + cur - top, 4 + c - k); s.refresh()
+            key = self.key()
+            line = lines[r]
+            if key == "\x1b": break
+            elif key in ("\n", "\r", curses.KEY_ENTER): lines[r:r + 1] = [line[:c], line[c:]]; r, c = r + 1, 0
+            elif key in ("\x7f", "\b", curses.KEY_BACKSPACE):
+                if c: lines[r] = line[:c - 1] + line[c:]; c -= 1
+                elif r: c = len(lines[r - 1]); lines[r - 1:r + 1] = [lines[r - 1] + line]; r -= 1
+            elif key == curses.KEY_DC:
+                if c < len(line): lines[r] = line[:c] + line[c + 1:]
+                elif r < len(lines) - 1: lines[r:r + 2] = [line + lines[r + 1]]
+            elif key in (curses.KEY_LEFT, "\x02"):
+                if c: c -= 1
+                elif r: r -= 1; c = len(lines[r])
+            elif key in (curses.KEY_RIGHT, "\x06"):
+                if c < len(line): c += 1
+                elif r < len(lines) - 1: r, c = r + 1, 0
+            elif key in (curses.KEY_UP, "\x10"):
+                if c >= W: c -= W                         # up a wrapped row
+                elif r: r -= 1; c = min(len(lines[r]), c)
+            elif key in (curses.KEY_DOWN, "\x0e"):
+                if c + W <= len(line): c += W
+                elif r < len(lines) - 1: r += 1; c = min(len(lines[r]), c % W)
+            elif key in (curses.KEY_HOME, "\x01"): c = 0
+            elif key in (curses.KEY_END, "\x05"): c = len(line)
+            elif key == "\x0b": lines[r], c = "", 0
+            elif isinstance(key, str) and len(key) == 1 and key.isprintable():
+                lines[r] = line[:c] + key + line[c:]; c += 1
+        _cursor(0)
+        note = "\n".join(l.rstrip() for l in lines).strip("\n")
+        if note == (it.get("note") or ""): return
+        self.snap()
+        if note: it["note"] = note; self.msg = "note saved. u to undo."
+        else: it.pop("note", None); self.msg = "note removed. u to undo."
+        self.commit()
 
     def back_to_goals(self):
         """From one goal's to-dos back to the goals page, cursor on that goal."""
@@ -979,7 +1037,8 @@ class App:
             elif k in ("r", "\x12"): self.step(False)
             elif it is None: continue
             elif k in (" ", "\n", "\r", curses.KEY_ENTER): self.set_state(it, "done")
-            elif k in ("n", "l", curses.KEY_RIGHT):
+            elif k == "n": self.edit_note(it)
+            elif k in ("l", curses.KEY_RIGHT):
                 if it["state"] != "now": self.set_state(it, "now")
             elif k == curses.KEY_LEFT and self.from_goal: self.back_to_goals()   # ← out of a goal's to-dos
             elif k in ("h", curses.KEY_LEFT):
