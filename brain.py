@@ -374,17 +374,22 @@ class App:
             self.C = {**plain, "dim": curses.A_DIM, "later": curses.A_DIM}
             self.tints = [0]
 
+    def note_width(self, depth):
+        return max(10, self.scr.getmaxyx()[1] - (4 + 3 * depth + 2) - 6)
+
     def relayout(self):
-        """Board rows, plus ("n", sec, line, depth) rows under each to-do whose note is open."""
-        w = self.scr.getmaxyx()[1]; out = []
+        """Board rows, plus ("n", sec, (text, id, line no, start), depth) rows under each open note."""
+        out, editing = [], getattr(self, "editing", None)
         for row in board(self.items, self.flt):
             out.append(row)
             it = row[2]
-            if row[0] == "i" and it["id"] in self.open_notes and it.get("note"):
-                width = max(10, w - (4 + 3 * row[3] + 2) - 6)
-                for line in it["note"].split("\n"):
+            if row[0] != "i": continue
+            note = self.edit_text if editing is it else it.get("note")
+            if (it["id"] in self.open_notes and note) or editing is it:
+                width = self.note_width(row[3])
+                for li, line in enumerate((note or "").split("\n")):
                     for k in range(0, max(1, len(line)), width) if line else [0]:
-                        out.append(("n", row[1], line[k:k + width], row[3]))
+                        out.append(("n", row[1], (line[k:k + width], it["id"], li, k), row[3]))
         self.rows = out
 
     def commit(self):
@@ -619,7 +624,9 @@ class App:
                 put(y, 2, LABEL[sec], C[sec] | curses.A_BOLD); put(y, 3 + len(LABEL[sec]), str(x), C["dim"])
             elif kind == "n":                              # an open note, under its to-do
                 ind = 4 + 3 * depth + 2
-                put(y, ind, "│", C["dim"]); put(y, ind + 2, x, C["dim"])
+                editing = getattr(self, "editing", None)
+                live = editing is not None and editing["id"] == x[1]
+                put(y, ind, "│", C["accent"] if live else C["dim"]); put(y, ind + 2, x[0], 0 if live else C["dim"])
             else:
                 on = n == self.cur
                 mark = {"done": "✓", "now": "●", "blocked": "◌"}.get(sec, "·")
@@ -839,26 +846,23 @@ class App:
             self.commit(); self.cur = 0; self.move(0)
 
     def edit_note(self, it):
-        """A small full-screen editor for the to-do's note. Opens with the note as it is; esc saves and closes."""
-        s, C = self.scr, self.C
+        """Edit the note right where it sits under the to-do. Opens with the note as it is; esc saves."""
+        s = self.scr
         lines = (it.get("note") or "").split("\n")
-        r, c, top = len(lines) - 1, len(lines[-1]), 0
-        _cursor(1)
+        r, c = len(lines) - 1, len(lines[-1])
+        self.editing = it; _cursor(1)
         while True:
-            h, w = s.getmaxyx(); W = max(10, w - 8); body = max(1, h - 6)
-            vis = []                                       # (line, start): each line wrapped to the width
-            for i, line in enumerate(lines):
-                for k in range(0, max(1, len(line)), W) if line else [0]: vis.append((i, k))
-            cur = max(n for n, (i, k) in enumerate(vis) if i == r and k <= c)
-            if c and c == len(lines[r]) and c % W == 0 and vis[cur][1] == c: cur -= 1   # end of a full row
-            top = min(max(top, cur - body + 1), cur)
-            s.erase()
-            s.addnstr(1, 3, "▍note", w - 4, C["pink"] | curses.A_BOLD)
-            s.addnstr(1, 10, it["text"], max(0, w - 12), C["dim"])
-            for y, (i, k) in enumerate(vis[top:top + body], 3):
-                s.addnstr(y, 4, lines[i][k:k + W], w - 5)
-            s.addnstr(h - 1, 2, "esc save & close  ⏎ new line  ^K clear the line  (empty = no note)", w - 3, C["dim"])
-            i, k = vis[cur]; s.move(3 + cur - top, 4 + c - k); s.refresh()
+            self.edit_text = "\n".join(lines); self.relayout()
+            self.cur = next(n for n, row in enumerate(self.rows) if row[0] == "i" and row[2] is it)
+            depth, W = self.rows[self.cur][3], self.note_width(self.rows[self.cur][3])
+            mine = [n for n, row in enumerate(self.rows) if row[0] == "n" and row[2][1] == it["id"]]
+            vrow = max(n for n in mine if self.rows[n][2][2] == r and self.rows[n][2][3] <= c)
+            if c and c == len(lines[r]) and c % W == 0 and self.rows[vrow][2][3] == c: vrow -= 1   # end of a full row
+            view = s.getmaxyx()[0] - 4
+            if vrow >= self.top + view: self.top = vrow - view + 1
+            self.msg = "editing the note:  esc save & close  ⏎ new line  ^K clear the line"
+            self.draw()
+            s.move(2 + vrow - self.top, 4 + 3 * depth + 4 + c - self.rows[vrow][2][3]); s.refresh()
             key = self.key()
             line = lines[r]
             if key == "\x1b": break
@@ -886,12 +890,12 @@ class App:
             elif key == "\x0b": lines[r], c = "", 0
             elif isinstance(key, str) and len(key) == 1 and key.isprintable():
                 lines[r] = line[:c] + key + line[c:]; c += 1
-        _cursor(0)
+        self.editing = None; self.msg = ""; _cursor(0)
         note = "\n".join(l.rstrip() for l in lines).strip("\n")
-        if note == (it.get("note") or ""): return
+        if note == (it.get("note") or ""): self.relayout(); return
         self.snap()
         if note: it["note"] = note; self.msg = "note saved. u to undo."
-        else: it.pop("note", None); self.msg = "note removed. u to undo."
+        else: it.pop("note", None); self.open_notes.discard(it["id"]); self.msg = "note removed. u to undo."
         self.commit()
 
     def back_to_goals(self):

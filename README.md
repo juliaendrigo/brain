@@ -31,7 +31,7 @@ That's it. Type `t` and press Enter.
 | `←` | put it back on the pile |
 | `e` | edit |
 | `n` | show / hide the to-do's note under it (no note yet: write one). To-dos with a note show ✎ |
-| `N` | edit the note (esc saves) |
+| `N` | edit the note right there under the to-do (esc saves) |
 | `K` `J` (or `⌥↑` `⌥↓`) | move the to-do itself up / down |
 | `⌫` | delete |
 | `u` / `r` | undo / redo (remembered after you quit) |
