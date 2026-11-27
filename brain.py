@@ -366,12 +366,12 @@ class App:
             curses.use_default_colors()
             dim = 8 if curses.COLORS >= 16 else 7
             if curses.COLORS >= 256:
-                # soft xterm-256 shades: steel blue, lavender (working), rose, leaf, grey, teal, dusty pink
-                pal = [67, 140, 167, 107, 243, 73, 175]
+                # soft xterm-256 shades: steel blue, amber (working), rose, leaf, grey, teal, dusty pink
+                pal = [67, 179, 167, 107, 243, 73, 175]
             else:
-                pal = [4, 5, 1, 2, dim, 6, 5]
+                pal = [4, 3, 1, 2, dim, 6, 5]
             for n, c in enumerate(pal, 1): curses.init_pair(n, c, -1)
-            curses.init_pair(20, 179 if curses.COLORS >= 256 else 3, -1)   # amber: ! priority and messages
+            curses.init_pair(20, 173 if curses.COLORS >= 256 else 1, -1)   # coral / brick red: ! priority
             # tags: each name always gets the same soft tint (plain grey on small palettes)
             tints = [67, 108, 138, 143, 103, 73, 137, 96] if curses.COLORS >= 256 else [dim]
             for n, c in enumerate(tints, 8): curses.init_pair(n, c, -1)
@@ -666,7 +666,7 @@ class App:
                 on = n == self.cur
                 mark = {"done": "✓", "now": "●", "blocked": "◌"}.get(sec, "·")
                 moving = self.grab is not None and self.grab is x
-                put(y, 2, "↕" if moving else "▍" if on else " ", C["pri"] if moving else C["accent"])
+                put(y, 2, "↕" if moving else "▍" if on else " ", C["now"] if moving else C["accent"])
                 ind = 4 + 3 * depth
                 if depth: put(y, ind - 2, "└", C["dim"])
                 put(y, ind, mark, C[sec])
@@ -693,7 +693,7 @@ class App:
             put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
         foot = self.msg or ("moving it:  ↑↓ move  ·  any other key puts it down  ·  esc put back" if self.grab else None) or ("← goals  a add to it  ⏎ done  → working  h back to the pile  e edit  ? all keys" if self.from_goal
                             else "a add  ⏎ done  → working  e edit  / find  c cal  w week" + ("  g goals" if GOALS_ON else "") + "  ? all keys")
-        put(h - 1, 2, foot, C["pri"] if self.msg else C["dim"])
+        put(h - 1, 2, foot, C["now"] if self.msg else C["dim"])
         s.refresh()
 
     KEYS = [                                              # (group, [(keys, what)])
@@ -747,12 +747,12 @@ class App:
         if not todo: put(y, left, "nothing due.", C["dim"])
         for n, i in enumerate(todo[:max(1, h - y - 3)]):
             hot = i["pri"] > 0
-            if n == self.cpick: put(y, left - 2, "↕" if self.grab is i else "▍", C["pri"] if self.grab is i else C["accent"])
+            if n == self.cpick: put(y, left - 2, "↕" if self.grab is i else "▍", C["now"] if self.grab is i else C["accent"])
             put(y, left, "·", C["next"])
             put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], (C["pri"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
         foot = ("moving it:  ←→ a day  ↑↓ a week  ·  any other key puts it down  ·  esc put back" if self.grab
                 else "←→↑↓ day/week  m move the to-do  tab pick  [ ] month  . today  t home")
-        put(h - 1, 2, self.msg or foot, C["pri"] if self.msg else C["dim"])
+        put(h - 1, 2, self.msg or foot, C["now"] if self.msg else C["dim"])
         self.scr.refresh()
 
     def draw_week(self, h, w):
@@ -761,7 +761,7 @@ class App:
         for y, row in enumerate(lines[:h - 4], 2):
             self.put_parts(y, 4, row, w)
         if len(lines) > h - 4: self.scr.addnstr(h - 2, 4, f"… {len(lines) - (h - 4)} more lines", w - 5, self.C["dim"])
-        self.scr.addnstr(h - 1, 2, self.msg or "← older  → newer  w/esc back", w - 3, self.C["pri"] if self.msg else self.C["dim"])
+        self.scr.addnstr(h - 1, 2, self.msg or "← older  → newer  w/esc back", w - 3, self.C["now"] if self.msg else self.C["dim"])
         self.scr.refresh()
 
     def goal_order(self):
@@ -777,7 +777,7 @@ class App:
             for n, line in enumerate(("no goals yet.", "", "a  add one, with a tag:  run a marathon @marathon",
                                       "   every to-do tagged @marathon then counts towards it.")):
                 put(4 + n, 4, line, C["dim"])
-            put(h - 1, 2, self.msg or "a add goal  u undo  t home", C["pri"] if self.msg else C["dim"]); s.refresh(); return
+            put(h - 1, 2, self.msg or "a add goal  u undo  t home", C["now"] if self.msg else C["dim"]); s.refresh(); return
         order = self.goal_order()
         self.gcur = max(0, min(self.gcur, len(order) - 1))
         rows, n_done = [], sum(1 for g in order if g.get("done_at"))   # (index in order, kind, data)
@@ -825,7 +825,7 @@ class App:
                 if hn and 12 + len(data["text"]) + len(hn) < w: put(y, w - len(hn) - 3, hn, C["dim"])
             y += 1
         foot = "a add goal  A add a to-do  ⏎ achieved  → its to-dos  e edit  ⌫ drop  t home"
-        s.addnstr(h - 1, 2, self.msg or foot, w - 3, C["pri"] if self.msg else C["dim"])
+        s.addnstr(h - 1, 2, self.msg or foot, w - 3, C["now"] if self.msg else C["dim"])
         s.refresh()
 
     def goal_keys(self, k):
