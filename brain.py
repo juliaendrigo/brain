@@ -1245,12 +1245,14 @@ class App:
             s.addnstr(h - 2, mid(hint), hint, w - 3, C["dim"])
             buf = ""; _cursor(1)
             while True:
-                s.move(y + 2, 0); s.clrtoeol(); s.move(y + 4, 0); s.clrtoeol()
+                for yy in (y + 2, y + 4, y + 5): s.move(yy, 0); s.clrtoeol()
                 if live and buf.strip():                   # how it will be read: the shortcuts, as you type
                     parts = preview(buf); line = "  ".join(t for t, _ in parts); px = mid(line)
                     for t, kd in parts:
                         s.addnstr(y + 4, px, t, max(0, w - px - 1), self.kattr(kd, t)); px += dw(t) + 2
-                elif note: s.addnstr(y + 4, mid(note), note, w - 3, C["dim"])
+                elif note:
+                    for n, line in enumerate(note if isinstance(note, tuple) else (note,)):
+                        s.addnstr(y + 4 + n, mid(line), line, w - 3, C["dim"])
                 x = (w - max(12, dw(buf) + 2)) // 2
                 s.addnstr(y + 2, x, "› " + buf, w - x - 1, C["pink"]); s.move(y + 2, min(w - 1, x + 2 + dw(buf))); s.refresh()
                 k = self.key()
@@ -1264,7 +1266,8 @@ class App:
         if name.strip(): cfg["name"] = self.name = name.strip()
         save_config(cfg)
         first = ask("what's the first thing on your to-do list?", "e.g.  call mum ^fri @family   ·   ⏎ to skip  ·  esc to leave",
-                    note="say when with ^   ^today  ^tom  ^fri  ^3d  ^5/12", live=True, longest=60)
+                    note=("say when with ^   ^today  ^tom  ^fri  ^3d  ^5/12",
+                          "tag it with @     @work  @home  @family"), live=True, longest=60)
         if first is None: return
         added = None
         if first.strip():                                  # their first to-do, so the board isn't empty
