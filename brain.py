@@ -374,23 +374,8 @@ class App:
             self.C = {**plain, "dim": curses.A_DIM, "later": curses.A_DIM}
             self.tints = [0]
 
-    def note_width(self, depth):
-        return max(10, self.scr.getmaxyx()[1] - (4 + 3 * depth + 2) - 6)
-
     def relayout(self):
-        """Board rows, plus ("n", sec, (text, id, line no, start), depth) rows under each open note."""
-        out, editing = [], getattr(self, "editing", None)
-        for row in board(self.items, self.flt):
-            out.append(row)
-            it = row[2]
-            if row[0] != "i": continue
-            note = self.edit_text if editing is it else it.get("note")
-            if it["id"] in self.open_notes or editing is it:
-                width = self.note_width(row[3])
-                for li, line in enumerate((note or "").split("\n")):
-                    for k in range(0, max(1, len(line)), width) if line else [0]:
-                        out.append(("n", row[1], (line[k:k + width], it["id"], li, k), row[3]))
-        self.rows = out
+        self.rows = board(self.items, self.flt)
 
     def commit(self):
         save(self.items); self.relayout()
@@ -623,14 +608,6 @@ class App:
         for n, (kind, sec, x, depth) in enumerate(self.rows[self.top:self.top + view], self.top):
             if kind == "h":
                 put(y, 2, LABEL[sec], C[sec] | curses.A_BOLD); put(y, 3 + len(LABEL[sec]), str(x), C["dim"])
-            elif kind == "n":                              # an open note, under its to-do
-                ind = 4 + 3 * depth + 2
-                editing = getattr(self, "editing", None)
-                live = editing is not None and editing["id"] == x[1]
-                put(y, ind, "│", C["accent"] if live else C["dim"])
-                if not live and x[2] == 0 and not x[0] and not any(i.get("note") for i in self.items if i["id"] == x[1]):
-                    put(y, ind + 2, "no note yet.  → to write one", C["dim"] | ITALIC)
-                else: put(y, ind + 2, x[0], 0 if live else C["dim"])
             else:
                 on = n == self.cur
                 mark = {"done": "✓", "now": "●", "blocked": "◌"}.get(sec, "·")
@@ -646,6 +623,21 @@ class App:
                 if x["pri"] and sec != "done":
                     put(y, ind + 2, "!" * x["pri"], C["now"] | curses.A_BOLD)
                 hn = "  ".join(b for b in (progress(self.items, x), hint(x, sec)) if b)
+                editing = getattr(self, "editing", None) is x
+                if x["id"] in self.open_notes or editing:     # the note, right after the to-do's text
+                    hn = "  ".join(b for b in hn.split("  ") if b != "✎")   # shown already: no ✎ on the right
+                    nx = ind + 2 + len(body) + 2
+                    end = w - len(hn) - 4 if hn else w - 2
+                    if end - nx < 12: hn, end = "", w - 2       # no room: the hints step aside
+                    room = max(1, end - nx - 2)
+                    text = (self.edit_text if editing else x.get("note") or "").replace("\n", "↵")
+                    put(y, nx, "✎", C["accent"] if editing else C["dim"])
+                    if editing:
+                        off = max(0, self.edit_pos - room + 1)
+                        put(y, nx + 2, text[off:off + room])
+                        self.note_cursor = (y, nx + 2 + self.edit_pos - off)
+                    elif not text: put(y, nx + 2, "no note yet · → to write one"[:room], C["dim"] | ITALIC)
+                    else: put(y, nx + 2, text if len(text) <= room else text[:room - 1] + "…", C["dim"])
                 if hn and ind + len(body) + len(hn) + 6 < w:
                     late = days_left(x) is not None and days_left(x) < 0 and sec != "done"
                     self.put_hint(put, y, w - len(hn) - 2, hn, C["blocked"] if late else C["dim"])
@@ -853,53 +845,35 @@ class App:
             self.commit(); self.cur = 0; self.move(0)
 
     def edit_note(self, it):
-        """Edit the note right where it sits under the to-do. Opens with the note as it is; esc saves."""
+        """Edit the note where it sits, at the end of the to-do's line. ⏎ or esc: done; ⌥⏎ a new line (↵)."""
         s = self.scr
-        lines = (it.get("note") or "").split("\n")
-        r, c = len(lines) - 1, len(lines[-1])
+        buf = it.get("note") or ""; pos = len(buf)
         self.editing = it; _cursor(1)
         while True:
-            self.edit_text = "\n".join(lines); self.relayout()
+            self.edit_text, self.edit_pos = buf, pos
             self.cur = next(n for n, row in enumerate(self.rows) if row[0] == "i" and row[2] is it)
-            depth, W = self.rows[self.cur][3], self.note_width(self.rows[self.cur][3])
-            mine = [n for n, row in enumerate(self.rows) if row[0] == "n" and row[2][1] == it["id"]]
-            vrow = max(n for n in mine if self.rows[n][2][2] == r and self.rows[n][2][3] <= c)
-            if c and c == len(lines[r]) and c % W == 0 and self.rows[vrow][2][3] == c: vrow -= 1   # end of a full row
-            view = s.getmaxyx()[0] - 4
-            if vrow >= self.top + view: self.top = vrow - view + 1
-            self.msg = "editing the note:  ⏎ done (back to viewing)  ⌥⏎ new line"
-            self.draw()
-            s.move(2 + vrow - self.top, 4 + 3 * depth + 4 + c - self.rows[vrow][2][3]); s.refresh()
+            self.msg = "editing the note:  ⏎ done  ⌥⏎ new line  ^U clear"
+            self.note_cursor = None; self.draw()
+            if self.note_cursor: s.move(*self.note_cursor); s.refresh()
             key = self.key()
-            line = lines[r]
             if key in ("\x1b", "\n", "\r", curses.KEY_ENTER): break     # ⏎ or esc: back to viewing
-            elif key == "NEWLINE": lines[r:r + 1] = [line[:c], line[c:]]; r, c = r + 1, 0   # ⌥⏎
+            elif key == "NEWLINE": buf, pos = buf[:pos] + "\n" + buf[pos:], pos + 1
             elif key in ("\x7f", "\b", curses.KEY_BACKSPACE):
-                if c: lines[r] = line[:c - 1] + line[c:]; c -= 1
-                elif r: c = len(lines[r - 1]); lines[r - 1:r + 1] = [lines[r - 1] + line]; r -= 1
-            elif key == curses.KEY_DC:
-                if c < len(line): lines[r] = line[:c] + line[c + 1:]
-                elif r < len(lines) - 1: lines[r:r + 2] = [line + lines[r + 1]]
-            elif key in (curses.KEY_LEFT, "\x02"):
-                if c: c -= 1
-                elif r: r -= 1; c = len(lines[r])
-            elif key in (curses.KEY_RIGHT, "\x06"):
-                if c < len(line): c += 1
-                elif r < len(lines) - 1: r, c = r + 1, 0
-            elif key in (curses.KEY_UP, "\x10"):
-                if c >= W: c -= W                         # up a wrapped row
-                elif r: r -= 1; c = min(len(lines[r]), c)
-            elif key in (curses.KEY_DOWN, "\x0e"):
-                if c + W <= len(line): c += W
-                elif r < len(lines) - 1: r += 1; c = min(len(lines[r]), c % W)
-            elif key in (curses.KEY_HOME, "\x01"): c = 0
-            elif key in (curses.KEY_END, "\x05"): c = len(line)
-            elif key == "\x0b": lines[r], c = "", 0
+                if pos: buf, pos = buf[:pos - 1] + buf[pos:], pos - 1
+            elif key == curses.KEY_DC: buf = buf[:pos] + buf[pos + 1:]
+            elif key in (curses.KEY_LEFT, "\x02"): pos = max(0, pos - 1)
+            elif key in (curses.KEY_RIGHT, "\x06"): pos = min(len(buf), pos + 1)
+            elif key in (curses.KEY_HOME, "\x01"): pos = 0
+            elif key in (curses.KEY_END, "\x05"): pos = len(buf)
+            elif key == "MOVE_LEFT": pos = buf.rfind(" ", 0, max(0, pos - 1)) + 1          # ⌥← a word back
+            elif key == "MOVE_RIGHT":                       # ⌥→ a word on
+                nxt = buf.find(" ", pos + 1); pos = len(buf) if nxt < 0 else nxt
+            elif key == "\x15": buf, pos = "", 0
             elif isinstance(key, str) and len(key) == 1 and key.isprintable():
-                lines[r] = line[:c] + key + line[c:]; c += 1
+                buf, pos = buf[:pos] + key + buf[pos:], pos + 1
         self.editing = None; self.msg = ""; _cursor(0)
-        note = "\n".join(l.rstrip() for l in lines).strip("\n")
-        if note == (it.get("note") or ""): self.relayout(); return
+        note = "\n".join(l.rstrip() for l in buf.split("\n")).strip("\n")
+        if note == (it.get("note") or ""): return
         self.snap()
         if note: it["note"] = note; self.msg = "note saved. u to undo."
         else: it.pop("note", None); self.msg = "note removed. u to undo."
