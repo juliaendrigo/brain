@@ -607,7 +607,7 @@ class App:
         due = {}
         for i in self.items:
             if i.get("due") and i["state"] != "done": due.setdefault(i["due"], []).append(i)
-        cw = 5                                              # cell width
+        cw = 6                                              # cell width: day, a space, then its dot
         gw = cw * 7; left = max(2, (w - gw) // 2)
         title = f"{calendar.month_name[d.month].lower()} {d.year}"
         y = 2
@@ -627,7 +627,7 @@ class App:
                     late = day < today
                     hot = any(i["pri"] for i in items)
                     dot = "●" if len(items) > 1 else "•"
-                    put(y, x + 3, dot, C["blocked"] if late else C["now"] if hot else C["next"])
+                    put(y, x + 4, dot, C["blocked"] if late else C["now"] if hot else C["next"])
             y += 1
         # the selected day
         y += 1
