@@ -393,6 +393,34 @@ def terminal_prefs():
     except (OSError, ValueError, subprocess.CalledProcessError, plistlib.InvalidFileException):
         return None, None
 
+def terminal_started_at():
+    """When Terminal.app was last started (seconds since 1970), or None if it can't be told."""
+    import subprocess
+    try:
+        pid = subprocess.run(["pgrep", "-x", "Terminal"], capture_output=True, text=True).stdout.split()[0]
+        started = subprocess.run(["ps", "-o", "lstart=", "-p", pid], capture_output=True, text=True).stdout.strip()
+        return time.mktime(time.strptime(started, "%a %b %d %H:%M:%S %Y"))
+    except (OSError, IndexError, ValueError):
+        return None
+
+def load_config():
+    try:
+        with open(CONFIG) as f: return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError): return {}
+
+def save_config(cfg):
+    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+    with open(CONFIG, "w") as f: json.dump(cfg, f, indent=1, ensure_ascii=False)
+
+def restart_still_needed():
+    """Terminal's keys were set up, but Terminal hasn't been restarted since (so they don't work yet)."""
+    since = load_config().get("terminal_restart_since")
+    if not since or os.environ.get("TERM_PROGRAM") != "Apple_Terminal": return False
+    started = terminal_started_at()
+    if started and started > since:                       # restarted: all done
+        cfg = load_config(); cfg.pop("terminal_restart_since", None); save_config(cfg); return False
+    return True
+
 def setup_terminal(quiet=False):
     """t setup: make ⌥↑ ⌥↓ send their own codes in Terminal.app's default profile (⌥← ⌥→ already work)."""
     import plistlib, subprocess
@@ -1224,15 +1252,33 @@ class App:
         if name is None: return
         if name.strip(): cfg["name"] = name.strip()
         if demo_terminal or terminal_needs_setup():        # only in Terminal.app, and only if it's needed
-            yes = ask("make ⌥ ↑ / ⌥ ↓ move to-dos in Terminal? (y/n)", "it adds two keys to Terminal's settings  ·  esc to leave")
-            if yes is None: return
-            if yes.strip().lower().startswith("y"):
-                if demo_terminal: cfg["terminal_setup"] = True     # the demo: show it, change nothing
-                else:
-                    try: setup_terminal(quiet=True); cfg["terminal_setup"] = True
+            for yy in range(y, h): s.move(yy, 0); s.clrtoeol()
+            page = [("one quick setting for Terminal", curses.A_BOLD), ("", 0),
+                    ("in brain you move to-dos up and down with  ⌥ ↑  and  ⌥ ↓", 0),
+                    ("(hold option and press the up or down arrow).", C["dim"]), ("", 0),
+                    ("Terminal doesn't pass those keys on to apps yet.", C["dim"]),
+                    ("brain can switch them on for you.", C["dim"]), ("", 0),
+                    ("switch them on?", C["pink"] | curses.A_BOLD)]
+            for k, (line, attr) in enumerate(page): s.addnstr(y - 2 + k, mid(line), line, w - 3, attr)
+            choice = "y  yes, switch them on        n  not now"; x = mid(choice)
+            for part, attr in (("y", C["pink"] | curses.A_BOLD), ("  yes, switch them on        ", 0),
+                               ("n", C["pink"] | curses.A_BOLD), ("  not now", 0)):
+                s.addnstr(y - 2 + len(page) + 1, x, part, w - x - 1, attr); x += len(part)
+            hint = "it adds two keys to Terminal's settings. nothing else changes."
+            s.addnstr(h - 2, mid(hint), hint, w - 3, C["dim"]); s.refresh()
+            while True:
+                k = self.key()
+                if k in ("y", "Y", "n", "N", "\x1b"): break
+            if k == "\x1b": return
+            if k in ("y", "Y"):
+                if not demo_terminal:
+                    try: setup_terminal(quiet=True)
                     except Exception: pass
-        os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
-        with open(CONFIG, "w") as f: json.dump({k: v for k, v in cfg.items() if not demo_terminal or k != "terminal_setup"}, f, indent=1, ensure_ascii=False)
+                cfg["terminal_restart_since"] = time.time()
+                if not demo_terminal: save_config(cfg)
+                self.restart_page(demo=demo_terminal)
+                return
+        save_config(cfg)
         # 4. off you go
         for yy in range(y, h): s.move(yy, 0); s.clrtoeol()
         hello = f"nice to meet you, {cfg['name']}." if cfg.get("name") else "all set."
@@ -1248,6 +1294,28 @@ class App:
         s.addnstr(h - 2, mid("press any key to start"), "press any key to start", w - 3, C["dim"]); s.refresh()
         if wait(600) == "\x1b": return
         self.run()
+
+    def restart_page(self, demo=False):
+        """Terminal's new keys only work after it restarts. This page stays until it has (only q leaves)."""
+        s, C = self.scr, self.C
+        while True:
+            s.erase(); h, w = s.getmaxyx()
+            mid = lambda t: max(2, (w - dw(t)) // 2)
+            top = max(1, h // 2 - 9)
+            self.logo(top)
+            y = top + len(LOGO) + 2
+            for k, (line, attr) in enumerate([("one last step: restart Terminal", curses.A_BOLD),
+                                              ("the new keys only work once Terminal has started again.", C["dim"])]):
+                s.addnstr(y + k, mid(line), line, w - 3, attr)
+            steps = [("1", "press ⌘Q to quit Terminal"), ("2", "open Terminal again"), ("3", "type  t")]
+            x = mid("1   press ⌘Q to quit Terminal")
+            for k, (n, text) in enumerate(steps):
+                s.addnstr(y + 3 + k, x, n, w - x - 1, C["pink"] | curses.A_BOLD)
+                s.addnstr(y + 3 + k, x + 4, text, w - x - 5, 0)
+            foot = "demo  ·  esc to leave" if demo else "brain will be right here after."
+            s.addnstr(h - 2, mid(foot), foot, w - 3, C["dim"]); s.refresh()
+            k = self.key()                                 # nothing moves on from here: only quitting does
+            if k == "q" or (demo and k == "\x1b"): return
 
     def back_to_goals(self):
         """From one goal's to-dos back to the goals page, cursor on that goal."""
@@ -1537,7 +1605,8 @@ def main():
         if not args:
             os.environ.setdefault("ESCDELAY", "25")  # snappy esc
             load()                                   # a damaged list stops here, before anything is drawn
-            curses.wrapper(lambda s: App(s).run())
+            if restart_still_needed(): curses.wrapper(lambda s: App(s).restart_page())
+            else: curses.wrapper(lambda s: App(s).run())
         elif args == ["ls"]:
             print_board(load())
         elif args[0] == "week" and len(args) <= 2 and (len(args) == 1 or args[1].isdigit()):
