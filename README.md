@@ -65,3 +65,4 @@ You can also add from the command line without opening it: `t buy milk ^tom`
 print the list with `t ls`, and see your week with `t week` (`t week 1` for last week).
 
 Your list is saved on your own computer in `~/.local/share/brain/todos.json`.
+Once a day, before the first change, a copy of it is kept as `todos.json.bak` next to it.
