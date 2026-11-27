@@ -385,7 +385,7 @@ class App:
             it = row[2]
             if row[0] != "i": continue
             note = self.edit_text if editing is it else it.get("note")
-            if (it["id"] in self.open_notes and note) or editing is it:
+            if it["id"] in self.open_notes or editing is it:
                 width = self.note_width(row[3])
                 for li, line in enumerate((note or "").split("\n")):
                     for k in range(0, max(1, len(line)), width) if line else [0]:
@@ -626,7 +626,10 @@ class App:
                 ind = 4 + 3 * depth + 2
                 editing = getattr(self, "editing", None)
                 live = editing is not None and editing["id"] == x[1]
-                put(y, ind, "│", C["accent"] if live else C["dim"]); put(y, ind + 2, x[0], 0 if live else C["dim"])
+                put(y, ind, "│", C["accent"] if live else C["dim"])
+                if not live and x[2] == 0 and not x[0] and not any(i.get("note") for i in self.items if i["id"] == x[1]):
+                    put(y, ind + 2, "no note yet.  → to write one", C["dim"] | ITALIC)
+                else: put(y, ind + 2, x[0], 0 if live else C["dim"])
             else:
                 on = n == self.cur
                 mark = {"done": "✓", "now": "●", "blocked": "◌"}.get(sec, "·")
@@ -655,7 +658,10 @@ class App:
             for line in ("empty. press a to add, or enjoy it.", "? for all the keys"):
                 put(y, max(2, (w - len(line)) // 2), line, C["dim"]); y += 1
             put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
-        foot = self.msg or ("← goals  a add to it  ⏎ done  → working  h back to the pile  e edit  ? all keys" if self.from_goal
+        sel = self.sel()
+        if not self.msg and sel and sel["id"] in self.open_notes:
+            foot = "→ edit the note  n hide it  ⏎ done  e edit  ? all keys"
+        else: foot = self.msg or ("← goals  a add to it  ⏎ done  → working  h back to the pile  e edit  ? all keys" if self.from_goal
                             else "a add  ⏎ done  → working  e edit  / find  c cal  w week" + ("  g goals" if GOALS_ON else "") + "  ? all keys")
         put(h - 1, 2, foot, C["now"] if self.msg else C["dim"])
         s.refresh()
@@ -665,7 +671,7 @@ class App:
                   ("Home End", "top / bottom"), ("] [", "next / previous section")]),
         ("change", [("⏎  space", "done (again to undo)"), ("→  l", "into working (max 3)"), ("←", "back to the pile"),
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
-        ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("n  N", "note: show / hide  ·  edit"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
+        ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("n  →  ←", "note: show / hide · → edit · ← back"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
                         ("/", "find  (@tag: just that tag)")]),
         ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far")] + ([("g", "goals (same keys: a A ⏎ → e ⌫ u)")] if GOALS_ON else []) + [("?", "these keys"), ("esc", "back a page"), ("q", "quit, from anywhere")]),
         ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
@@ -860,7 +866,7 @@ class App:
             if c and c == len(lines[r]) and c % W == 0 and self.rows[vrow][2][3] == c: vrow -= 1   # end of a full row
             view = s.getmaxyx()[0] - 4
             if vrow >= self.top + view: self.top = vrow - view + 1
-            self.msg = "editing the note:  esc save & close  ⏎ new line  ^K clear the line"
+            self.msg = "editing the note:  esc (or ← at the start) back to viewing  ⏎ new line"
             self.draw()
             s.move(2 + vrow - self.top, 4 + 3 * depth + 4 + c - self.rows[vrow][2][3]); s.refresh()
             key = self.key()
@@ -876,6 +882,7 @@ class App:
             elif key in (curses.KEY_LEFT, "\x02"):
                 if c: c -= 1
                 elif r: r -= 1; c = len(lines[r])
+                elif key == curses.KEY_LEFT: break          # ← at the start: back to viewing
             elif key in (curses.KEY_RIGHT, "\x06"):
                 if c < len(line): c += 1
                 elif r < len(lines) - 1: r, c = r + 1, 0
@@ -895,7 +902,7 @@ class App:
         if note == (it.get("note") or ""): self.relayout(); return
         self.snap()
         if note: it["note"] = note; self.msg = "note saved. u to undo."
-        else: it.pop("note", None); self.open_notes.discard(it["id"]); self.msg = "note removed. u to undo."
+        else: it.pop("note", None); self.msg = "note removed. u to undo."
         self.commit()
 
     def back_to_goals(self):
@@ -1061,17 +1068,10 @@ class App:
             elif k in ("r", "\x12"): self.step(False)
             elif it is None: continue
             elif k in (" ", "\n", "\r", curses.KEY_ENTER): self.set_state(it, "done")
-            elif k == "n":                                 # show / hide the note (none yet: write one)
-                if it.get("note") and it["id"] in self.open_notes: self.open_notes.discard(it["id"])
-                elif it.get("note"): self.open_notes.add(it["id"])
-                else:
-                    self.edit_note(it)
-                    if it.get("note"): self.open_notes.add(it["id"])
-                self.relayout()
-            elif k == "N":                                 # edit the note
-                self.edit_note(it)
-                if it.get("note"): self.open_notes.add(it["id"])
-                self.relayout()
+            elif k == "n":                                 # show / hide the note under the to-do
+                self.open_notes ^= {it["id"]}; self.relayout()
+            elif k in ("N", curses.KEY_RIGHT, "l") and (k == "N" or it["id"] in self.open_notes):
+                self.open_notes.add(it["id"]); self.edit_note(it)     # → into the open note: edit it
             elif k in ("l", curses.KEY_RIGHT):
                 if it["state"] != "now": self.set_state(it, "now")
             elif k == curses.KEY_LEFT and self.from_goal: self.back_to_goals()   # ← out of a goal's to-dos
