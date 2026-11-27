@@ -635,7 +635,7 @@ class App:
         s.refresh()
 
     KEYS = [                                              # (group, [(keys, what)])
-        ("move", [("↑ ↓  j k", "up / down"), ("⌥↑ ⌥↓", "move the to-do itself"), ("PgUp PgDn", "page"),
+        ("move", [("↑ ↓  j k", "up / down"), ("⌥↑ ⌥↓  K J", "move the to-do itself"), ("PgUp PgDn", "page"),
                   ("Home End", "top / bottom"), ("] [", "next / previous section")]),
         ("change", [("⏎  space", "done (again to undo)"), ("→  n", "into working (max 3)"), ("←", "back to the pile"),
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
@@ -678,7 +678,7 @@ class App:
             y += 1
         # the selected day
         y += 1
-        label = "today" if d == today else "tomorrow" if d == today + timedelta(1) else f"{DAYS[d.weekday()]} {d.day} {calendar.month_abbr[d.month].lower()}"
+        label = "today" if d == today else "tomorrow" if d == today + timedelta(1) else f"{DAYS[d.weekday()]} {dmy(d.isoformat())}"
         put(y, left, label, C["accent"] | curses.A_BOLD); y += 1
         todo = self.day_todos(d)
         self.cpick = max(0, min(self.cpick, len(todo) - 1))
@@ -688,7 +688,7 @@ class App:
             if n == self.cpick: put(y, left - 2, "▍", C["accent"])
             put(y, left, "·", C["next"])
             put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], (C["now"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
-        put(h - 1, 2, self.msg or "←→↑↓ day/week  ⌥←→↑↓ move the to-do  tab pick  [ ] month  . today  a add  t home", C["now"] if self.msg else C["dim"])
+        put(h - 1, 2, self.msg or "←→↑↓ day/week  ⌥+arrows or H J K L move the to-do  tab pick  [ ] month  . today  t home", C["now"] if self.msg else C["dim"])
         self.scr.refresh()
 
     def draw_week(self, h, w):
@@ -885,11 +885,14 @@ class App:
             if k == "q": return "q"
             if k == "\x1b" and not last: break
 
+    SHIFT_MOVES = {"K": "MOVE_UP", "J": "MOVE_DOWN", "H": "MOVE_LEFT", "L": "MOVE_RIGHT"}
+
     def run(self):
         self.commit(); self.move(0)
         while True:
             self.draw(); self.msg = ""
-            k = self.key(); it = self.sel(); page = max(1, self.scr.getmaxyx()[0] - 6)
+            k = self.key(); k = self.SHIFT_MOVES.get(k, k)   # ⇧K ⇧J ⇧H ⇧L = ⌥ + arrows, in any terminal
+            it = self.sel(); page = max(1, self.scr.getmaxyx()[0] - 6)
             if k == "q": return                            # q quits, whatever page you're on
             if k == "\x1b":                                # esc steps back a page
                 if self.gview: self.gview = False
@@ -941,7 +944,7 @@ class App:
                     self.day = prv.replace(day=min(d.day, calendar.monthrange(prv.year, prv.month)[1]))
                 elif k in (".", curses.KEY_HOME): self.day = date.today()
                 elif k in ("a", "o"):
-                    t = self.prompt(f"add for {d.isoformat()}  ", show=True)
+                    t = self.prompt(f"add for {dmy(d.isoformat())}  ", show=True)
                     if t and t.strip():
                         new = parse(t); new["due"] = new["due"] or d.isoformat()
                         self.snap(); self.items.append(new); self.commit()
@@ -1013,7 +1016,7 @@ class App:
                 self.msg = f"dropped{f' with {len(fam) - 1} inside' if len(fam) > 1 else ''}. u to undo."
             elif k == "e":
                 raw = ("!" * it["pri"] + " " if it["pri"] else "") + it["text"] + "".join(f" @{t}" for t in it["tags"]) \
-                      + (f" ^{it['due']}" if it["due"] else "") + (f" {it['est']}m" if it.get("est") else "") \
+                      + (f" ^{dmy(it['due'])}" if it["due"] else "") + (f" {it['est']}m" if it.get("est") else "") \
                       + (f" *{every_words(it['every'])}" if it.get("every") else "")
                 t = self.prompt("edit  ", raw, show=True)
                 if t and t.strip():
@@ -1048,8 +1051,11 @@ def main():
     elif args[0] in ("-h", "--help", "help"):
         print(__doc__.strip())
     else:
-        items = load(); new = parse(" ".join(args)); items.append(new); save(items)
-        print(f"  + {new['text']}  → {LABEL[section(new)]}")
+        items = load(); new = parse(" ".join(args)); note = ""
+        if new["state"] == "now" and sum(i["state"] == "now" for i in items) >= NOW_CAP:
+            new["state"], note = "open", f"  (working is full: {NOW_CAP} already)"
+        items.append(new); save(items)
+        print(f"  + {new['text']}  → {LABEL[section(new)]}{note}")
 
 if __name__ == "__main__":
     main()
