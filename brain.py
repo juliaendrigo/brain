@@ -527,16 +527,20 @@ class App:
             curses.use_default_colors()
             dim = 8 if curses.COLORS >= 16 else 7
             if curses.COLORS >= 256:
-                # one job per colour: pink highlights, coral working, rose blocked/late,
-                # green done, grey hints, teal next, pink brand (amber priority is pair 20)
-                pal = [175, 173, 167, 107, 243, 73, 175]
+                # gruvbox dark, standard (its own 256-colour numbers), on its own background:
+                # purple highlights and brand, orange working, red blocked / late, green done,
+                # grey hints, aqua next (yellow priority is pair 20)
+                pal = [175, 208, 167, 142, 245, 108, 175]
+                bg, fg = 235, 223                                      # gruvbox bg0 #282828, fg #ebdbb2
             else:
                 pal = [5, 4, 1, 2, dim, 6, 5]
-            for n, c in enumerate(pal, 1): curses.init_pair(n, c, -1)
-            curses.init_pair(20, 179 if curses.COLORS >= 256 else 3, -1)   # amber: ! priority
-            # tags: their own palette, a step more muted than the colours above and never the same as one
-            tints = [67, 108, 138, 143, 103, 66, 137, 96] if curses.COLORS >= 256 else [dim]
-            for n, c in enumerate(tints, 8): curses.init_pair(n, c, -1)
+                bg, fg = -1, -1                                        # few colours: the terminal's own
+            for n, c in enumerate(pal, 1): curses.init_pair(n, c, bg)
+            curses.init_pair(20, 214 if curses.COLORS >= 256 else 3, bg)   # yellow: ! priority
+            # tags: gruvbox's faded colours, a step quieter than the ones above and never the same as one
+            tints = [66, 72, 106, 172, 132, 166, 109] if curses.COLORS >= 256 else [dim]
+            for n, c in enumerate(tints, 8): curses.init_pair(n, c, bg)
+            curses.init_pair(30, fg, bg); self.scr.bkgd(" ", curses.color_pair(30))   # the page itself
             self.tints = [curses.color_pair(n) for n in range(8, 8 + len(tints))]
             self.C = {"accent": curses.color_pair(1), "now": curses.color_pair(2),
                       "blocked": curses.color_pair(3), "done": curses.color_pair(4),
