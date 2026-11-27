@@ -1,0 +1,60 @@
+# brain
+
+A calm to-do list that lives in the terminal. Type `t` to open it.
+
+## Install (Mac)
+
+Open **Terminal** (⌘ Space, type "Terminal", Enter) and paste these two lines, one at a time:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+Close Terminal, open it again, then:
+
+```bash
+uv tool install git+https://github.com/juliaendrigo/brain
+```
+
+That's it. Type `t` and press Enter.
+
+**To update later:** `uv tool upgrade brain-todo`
+
+## Using it
+
+| Key | What it does |
+|---|---|
+| `a` | add a to-do |
+| `↑` `↓` | move up and down |
+| `Enter` | tick it off (again to untick) |
+| `→` | start working on it (up to 3 at once) |
+| `←` | put it back on the pile |
+| `e` | edit |
+| `⌫` | delete |
+| `u` / `r` | undo / redo |
+| `/` | search |
+| `c` | calendar |
+| `f` | focus mode: just what you're working on |
+| `?` | all the keys |
+| `q` | quit |
+
+### Shortcuts when adding
+
+Type these anywhere in the text:
+
+| Type | Means |
+|---|---|
+| `!` `!!` `!!!` | important, more important, most important |
+| `@garden` | a tag, so you can search for it |
+| `^today` `^tom` `^fri` | due today, tomorrow, Friday |
+| `^3d` `^2w` | due in 3 days, 2 weeks |
+| `^5/12` | due 5 December (day/month) |
+| `^eom` `^eoy` | due end of the month, end of the year |
+| `15m` `2h` | how long it'll take |
+
+Example: `call the plumber ! ^fri @house 10m`
+
+You can also add from the command line without opening it: `t buy milk ^tom`
+and print the list with `t ls`.
+
+Your list is saved on your own computer in `~/.local/share/brain/todos.json`.
