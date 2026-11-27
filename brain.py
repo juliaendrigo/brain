@@ -38,6 +38,8 @@ QUOTES = [
 LOGO = ['⠀⠀⠀⠀⠀⠀⠀⣀⣤⠤⠤⣒⡒⠤⡲⡖⠢⠤⡤⠤⡀', '⠀⠀⠀⢀⠔⡙⢍⡀⡀⠸⠀⢹⠉⢻⣖⣂⠰⠀⠓⡲⣝⡶⢄', '⠀⢀⠔⠑⢺⡿⢨⠀⠈⠒⠀⠈⢧⠀⡈⢱⡠⠈⠈⠀⠘⡄⠀⡇', '⠀⠀⢇⠚⠫⣴⣀⣀⡀⢆⠘⢀⠎⣏⠑⠤⢤⡦⠴⠉⢰⣍⡰⡇', '⠀⠀⠸⢶⡠⠬⠀⠊⠙⣹⠗⡺⠷⠦⢤⣮⣈⣉⡞⠀⡀⠯⡷⠃', '⠀⠀⠀⠀⠈⠉⠑⠢⠤⣧⠀⠁⡂⠀⠧⠤⠘⢁⢴⡪⠔⠉', '⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠒⢮⣙⣁⣰⡠⠤⠚⠁']
 _pad = min(len(l) - len(l.lstrip("\u2800")) for l in LOGO)
 LOGO = [l[_pad:].rstrip("\u2800") for l in LOGO]
+# the same brain with its name in the middle (dots around the word thinned so it reads)
+LOGO_WORD = ["⠀⠀⠀⠀⠀⠀⣀⣤⠤⠤⣒⡒⠤⡲⡖⠢⠤⡤⠤⡀", "⠀⠀⢀⠔⡙⢍⡀⡀⠸⠀⢹⠉⢻⣖⣂⠰⠀⠓⡲⣝⡶⢄", "⢀⠔⠑⢺⡿⢨⠀⠈⠒⠀⠈⠃⠀⠈⠑⡠⠈⠈⠀⠘⡄⠀⡇", "⠀⢇⠚⠫⣴⣀⣀⡀⠀brain⠀⢤⡦⠴⠉⢰⣍⡰⡇", "⠀⠸⢶⡠⠬⠀⠊⠙⣠⠄⡠⠤⠤⢤⣤⣈⣉⡞⠀⡀⠯⡷⠃", "⠀⠀⠀⠈⠉⠑⠢⠤⣧⠀⠁⡂⠀⠧⠤⠘⢁⢴⡪⠔⠉", "⠀⠀⠀⠀⠀⠀⠀⠀⠈⠒⢮⣙⣁⣰⡠⠤⠚⠁"]
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 
@@ -499,7 +501,7 @@ class App:
             body = max(1, len(nows)) * 3 - 1                  # rows the items take
             need = len(LOGO) + 2 + body
             top = max(2, (h - 2 - need) // 2)                   # centred between header and footer
-            y = self.logo(top) + 1 if h - 3 >= need + 2 else max(2, (h - body) // 2)
+            y = self.logo(top, art=LOGO_WORD) + 1 if h - 3 >= need + 2 else max(2, (h - body) // 2)
             mid = lambda t: max(2, (w - len(t)) // 2)
             if not nows: put(y, mid("nothing on. good."), "nothing on. good.", C["dim"])
             for i in nows:
@@ -543,17 +545,22 @@ class App:
             y = self.logo(max(2, (h - 2 - block) // 2), "brain")
             for line in ("empty. press a to add, or enjoy it.", self.quote):
                 put(y, max(2, (w - len(line)) // 2), line, C["dim"] | (ITALIC if line == self.quote else 0)); y += 2
-        foot = self.msg or "↑↓ move  ⌥↑↓ reorder  tab indent  ⏎ done  → now  ← back  a add  e edit  ⌫ drop  u/r undo/redo  / find  f focus  c cal  ? keys"
+        foot = self.msg or "a add  ⏎ done  → working  e edit  / find  w week  ? all keys"
         put(h - 1, 2, foot, C["now"] if self.msg else C["dim"])
         s.refresh()
 
-    KEYS = [
-        ("move", "↑ ↓   j k   ^n ^p"), ("move the to-do up / down", "⌥↑ ⌥↓"), ("page", "PgUp PgDn   ^u ^d"), ("top / bottom", "Home End   g G"),
-        ("next / prev section", "]  ["), ("indent / outdent", "Tab  ⇧Tab   or  > <"), ("", ""),
-        ("done (toggle)", "⏎   space"), ("into Now  (max 3)", "→  l  n"), ("back to the pile", "←  h"),
-        ("blocked (toggle)", "b"), ("priority up / down", "+  -    or  1 2 3"), ("", ""),
-        ("add  /  add inside", "a  /  A"), ("edit", "e"), ("drop", "⌫  x  d"), ("undo / redo", "u  /  r  ^r"), ("find", "/   (esc clears)"),
-        ("focus mode", "f"), ("calendar", "c"), ("look back at the week", "w"), ("quit", "q"),
+    KEYS = [                                              # (group, [(keys, what)])
+        ("move", [("↑ ↓  j k", "up / down"), ("⌥↑ ⌥↓", "move the to-do itself"), ("PgUp PgDn", "page"),
+                  ("g G", "top / bottom"), ("] [", "next / previous section")]),
+        ("change", [("⏎  space", "done (again to undo)"), ("→  n", "into working (max 3)"), ("←", "back to the pile"),
+                    ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
+        ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
+                        ("/", "find (esc clears)")]),
+        ("views", [("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("?", "these keys"), ("q", "quit")]),
+        ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
+                         ("^3d ^2w", "in 3 days, 2 weeks"), ("^5/12 ^5/12/27", "day/month(/year)"),
+                         ("^eom ^eoy ^eojul", "end of month / year"), ("15m 2h", "how long it takes"),
+                         ("*weekly *mon *2w", "repeats"), ("+now", "straight into working")]),
     ]
 
     def draw_cal(self, put, h, w):
@@ -605,30 +612,56 @@ class App:
         self.scr.addnstr(h - 1, 2, self.msg or "← older  → newer  w/esc back", w - 3, self.C["now"] if self.msg else self.C["dim"])
         self.scr.refresh()
 
-    def logo(self, top, label=None):
+    def logo(self, top, label=None, art=LOGO):
         """Draw the brain centred at row `top`; returns the row below it, or `top` if it doesn't fit."""
-        h, w = self.scr.getmaxyx(); aw = max(len(l) for l in LOGO)
-        if top + len(LOGO) >= h - 2 or aw + 4 >= w: return top
+        h, w = self.scr.getmaxyx(); aw = max(len(l) for l in art)
+        if top + len(art) >= h - 2 or aw + 4 >= w: return top
         left = (w - aw) // 2
-        for k, line in enumerate(LOGO): self.scr.addnstr(top + k, left, line, w - left - 1, self.C["pink"])
+        for k, line in enumerate(art):
+            self.scr.addnstr(top + k, left, line, w - left - 1, self.C["pink"])
+            if "brain" in line:                           # the word itself a touch stronger
+                self.scr.addstr(top + k, left + line.index("brain"), "brain", self.C["pink"] | curses.A_BOLD)
         if label: self.scr.addnstr(top + len(LOGO) + 1, max(0, (w - len(label)) // 2), label, w - 1, self.C["pink"] | curses.A_BOLD)
         return top + len(LOGO) + (3 if label else 1)
 
     def help(self):
-        s, C = self.scr, self.C; s.erase(); h, w = s.getmaxyx()
+        """The keys, grouped by what you're doing: columns side by side, more pages if they don't fit."""
+        s, C = self.scr, self.C; h, w = s.getmaxyx()
         def put(y, x, t, a=0):
-            if y < h - 1 and x < w - 1: s.addnstr(y, x, t, w - x - 1, a)
-        put(1, 3, "▍keys", C["accent"] | curses.A_BOLD)
-        aw = max(len(l) for l in LOGO)
-        if w >= 52 + aw + 4 and h > len(LOGO) + 4:              # wide: beside the keys
-            for k, line in enumerate(LOGO): put(3 + k, w - aw - 3, line, C["pink"])
-        for y, (what, keys) in enumerate([k for k in self.KEYS if k[0] or h > 26], 3):
-            put(y, 5, keys, curses.A_BOLD); put(y, 28, what, C["dim"])
-        put(y + 2, 5, "add:  !  !!  @tag  ^today ^tom ^fri ^3d ^5/12 ^eom ^eojul ^eoy  15m 2h  *weekly *mon *2w  +now", C["dim"])
-        put(y + 3, 5, "any key to go back", C["dim"])
-        if w < 52 + aw + 4 and y + 5 + len(LOGO) < h - 1:      # narrow: underneath
-            for k, line in enumerate(LOGO): put(y + 5 + k, 5, line, C["pink"])
-        s.get_wch()
+            if 0 <= y < h - 1 and x < w - 1: s.addnstr(y, x, t, w - x - 1, a)
+        cols, col, used = [], [], 0
+        for name, rows in self.KEYS:                       # pack groups top to bottom, then the next column
+            need = len(rows) + 2
+            if col and used + need > h - 5: cols.append(col); col, used = [], 0
+            col.append((name, rows)); used += need
+        cols.append(col)
+        widths = []                                        # each column as wide as its own keys and words
+        for groups in cols:
+            kw = max(len(k) for _, rows in groups for k, _ in rows) + 3
+            widths.append((kw, kw + max(len(d) for _, rows in groups for _, d in rows) + 4))
+        pages, page, x = [], [], 5
+        for c, (kw, cw) in zip(cols, widths):
+            if page and x + cw - 4 > w - 2: pages.append(page); page, x = [], 5
+            page.append((c, kw, x)); x += cw
+        pages.append(page)
+        for n, page in enumerate(pages):
+            s.erase()
+            put(1, 3, "▍keys", C["accent"] | curses.A_BOLD)
+            if len(pages) > 1: put(1, 11, f"{n + 1}/{len(pages)}", C["dim"])
+            for groups, kw, x in page:
+                y = 3
+                for name, rows in groups:
+                    put(y, x, name, C["pink"] | curses.A_BOLD); y += 1
+                    for keys, what in rows:
+                        put(y, x, keys, curses.A_BOLD); put(y, x + kw, what, C["dim"]); y += 1
+                    y += 1
+            aw = max(len(l) for l in LOGO); lx = page[-1][2] + dict((id(c), cw) for c, (_, cw) in zip(cols, widths))[id(page[-1][0])]
+            if n == len(pages) - 1 and lx + aw < w - 2 and h > len(LOGO) + 6:   # room on the right: the brain
+                for k, line in enumerate(LOGO): put(3 + k, lx, line, C["pink"])
+            last = n == len(pages) - 1
+            s.addnstr(h - 1, 3, "any key to go back" if last else "any key for more  ·  esc back", max(0, w - 4), C["dim"])
+            s.refresh()
+            if s.get_wch() == "\x1b" and not last: break
 
     def run(self):
         self.commit(); self.move(0)
