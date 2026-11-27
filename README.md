@@ -31,6 +31,7 @@ That's it. Type `t` and press Enter.
 | `←` | put it back on the pile |
 | `e` | edit |
 | `m` then `↑` `↓` | move the to-do: `m` picks it up, the arrows move it, and the next other key puts it down (`esc` puts it back) |
+| `⌥↑` `⌥↓` | move the to-do one step (only if your terminal sends Option + arrows: see below) |
 | `⌫` | delete |
 | `u` / `r` | undo / redo (remembered after you quit) |
 | `/` | search (`/@garden` finds just that tag) |
@@ -40,6 +41,14 @@ That's it. Type `t` and press Enter.
 | `f` | focus mode: just what you're working on, with a timer for each (red once it runs past its `15m` / `1h` estimate) |
 | `?` | all the keys |
 | `q` | quit |
+
+### Option + arrows in Terminal.app
+
+Terminal.app doesn't pass Option + arrows to programs by default. To turn it on:
+Terminal → Settings → Profiles → Keyboard, click `+`, choose **Cursor Up** with the
+**Option** modifier, set the action to **Send Text** and type `\033[1;3A`. Do the same for
+**Cursor Down** with `\033[1;3B` (and Left / Right with `\033[1;3D` / `\033[1;3C` for the calendar).
+`m` works without any of this.
 
 ### Shortcuts when adding
 
