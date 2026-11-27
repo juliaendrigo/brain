@@ -43,7 +43,8 @@ QUOTES = [
 LOGO = ['⠀⠀⠀⠀⠀⠀⠀⣀⣤⠤⠤⣒⡒⠤⡲⡖⠢⠤⡤⠤⡀', '⠀⠀⠀⢀⠔⡙⢍⡀⡀⠸⠀⢹⠉⢻⣖⣂⠰⠀⠓⡲⣝⡶⢄', '⠀⢀⠔⠑⢺⡿⢨⠀⠈⠒⠀⠈⢧⠀⡈⢱⡠⠈⠈⠀⠘⡄⠀⡇', '⠀⠀⢇⠚⠫⣴⣀⣀⡀⢆⠘⢀⠎⣏⠑⠤⢤⡦⠴⠉⢰⣍⡰⡇', '⠀⠀⠸⢶⡠⠬⠀⠊⠙⣹⠗⡺⠷⠦⢤⣮⣈⣉⡞⠀⡀⠯⡷⠃', '⠀⠀⠀⠀⠈⠉⠑⠢⠤⣧⠀⠁⡂⠀⠧⠤⠘⢁⢴⡪⠔⠉', '⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠒⢮⣙⣁⣰⡠⠤⠚⠁']
 _pad = min(len(l) - len(l.lstrip("\u2800")) for l in LOGO)
 LOGO = [l[_pad:].rstrip("\u2800") for l in LOGO]
-# the same brain with its name in the middle (dots around the word thinned so it reads)
+# the same brain with its name in the middle (dots around the word thinned so it reads).
+# not shown anywhere yet: kept for later (also in logo-with-name.txt). draw it with self.logo(top, art=LOGO_WORD)
 LOGO_WORD = ["⠀⠀⠀⠀⠀⠀⣀⣤⠤⠤⣒⡒⠤⡲⡖⠢⠤⡤⠤⡀", "⠀⠀⢀⠔⡙⢍⡀⡀⠸⠀⢹⠉⢻⣖⣂⠰⠀⠓⡲⣝⡶⢄", "⢀⠔⠑⢺⡿⢨⠀⠈⠒⠀⠈⠃⠀⠈⠑⡠⠈⠈⠀⠘⡄⠀⡇", "⠀⢇⠚⠫⣴⣀⣀⡀⠀brain⠀⢤⡦⠴⠉⢰⣍⡰⡇", "⠀⠸⢶⡠⠬⠀⠊⠙⣠⠄⡠⠤⠤⢤⣤⣈⣉⡞⠀⡀⠯⡷⠃", "⠀⠀⠀⠈⠉⠑⠢⠤⣧⠀⠁⡂⠀⠧⠤⠘⢁⢴⡪⠔⠉", "⠀⠀⠀⠀⠀⠀⠀⠀⠈⠒⢮⣙⣁⣰⡠⠤⠚⠁"]
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
@@ -541,7 +542,7 @@ class App:
             body = max(1, len(nows)) * 3 - 1                  # rows the items take
             need = len(LOGO) + 2 + body
             top = max(2, (h - 2 - need) // 2)                   # centred between header and footer
-            y = self.logo(top, art=LOGO_WORD) + 1 if h - 3 >= need + 2 else max(2, (h - body) // 2)
+            y = self.logo(top) + 1 if h - 3 >= need + 2 else max(2, (h - body) // 2)
             mid = lambda t: max(2, (w - len(t)) // 2)
             if not nows: put(y, mid("nothing on. good."), "nothing on. good.", C["dim"])
             for i in nows:
