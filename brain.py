@@ -30,7 +30,6 @@ GOALS_ON = False
 
 HISTORY = os.path.join(os.path.dirname(DB), "history.json")    # undo / redo, kept between runs
 NOW_CAP = 3
-GRAB_LETGO_MS = 1000                                      # moving with m: this long without an arrow puts it down
 ITALIC = getattr(curses, "A_ITALIC", 0)
 
 def _cursor(v):
@@ -473,8 +472,7 @@ class App:
 
     def key(self):
         """get_wch, but also understands raw arrow/page sequences terminals sometimes send undecoded."""
-        try: k = self.scr.get_wch()
-        except curses.error: return "TIMEOUT"             # nothing pressed in time (only while moving)
+        k = self.scr.get_wch()
         if isinstance(k, int):                            # curses decoded it: catch ⌥↑ ⌥↓
             name = curses.keyname(k)
             moves = {b"kUP3": "MOVE_UP", b"kDN3": "MOVE_DOWN", b"kLFT3": "MOVE_LEFT", b"kRIT3": "MOVE_RIGHT"}
@@ -526,27 +524,31 @@ class App:
         self.snap(); self.grab, self.grab_moved = it, False
 
     def grab_keys(self, k):
+        """While a to-do is picked up: arrows move it, esc puts it back, and any other key puts it down
+        and then does its usual thing. Returns True when the key was used up here."""
         it = self.grab
-        if k == "m": return                                # m held down: keep holding
-        if k in ("\n", "\r", curses.KEY_ENTER, " "):       # put it down (also: a second with no arrows)
-            self.grab = None
-            if self.grab_moved: self.msg = "moved. u to undo."
-            else: self.undo.pop()                          # nothing changed: no undo step
-            return
+        if k == "m": return True                          # m held down: keep holding
         if k == "\x1b":                                    # put it back where it was
             self.items, self.goals = json.loads(self.undo.pop()); self.grab = None; self.commit()
             ids = [r[2]["id"] if r[0] == "i" else None for r in self.rows]
             if it["id"] in ids: self.cur = ids.index(it["id"])
-            self.msg = "put back."; return
+            self.msg = "put back."; return True
         if self.cal:                                       # calendar: ←→ a day, ↑↓ a week
             d = {curses.KEY_LEFT: -1, "h": -1, curses.KEY_RIGHT: 1, "l": 1,
                  curses.KEY_UP: -7, "k": -7, curses.KEY_DOWN: 7, "j": 7}.get(k)
-            if d is None: return
-            self.day += timedelta(d); it["due"] = self.day.isoformat(); self.commit()
-            self.cpick = self.day_todos(self.day).index(it); self.grab_moved = True
+            if d is not None:
+                self.day += timedelta(d); it["due"] = self.day.isoformat(); self.commit()
+                self.cpick = self.day_todos(self.day).index(it); self.grab_moved = True
+                return True
         else:                                              # board: ↑↓ through its section
             d = {curses.KEY_UP: -1, "k": -1, curses.KEY_DOWN: 1, "j": 1}.get(k)
-            if d is not None and self.shift(d): self.grab_moved = True
+            if d is not None:
+                if self.shift(d): self.grab_moved = True
+                return True
+        self.grab = None                                   # any other key: put it down, then carry on
+        if self.grab_moved: self.msg = "moved. u to undo."
+        else: self.undo.pop()                              # nothing changed: no undo step
+        return False
 
     def tag_attr(self, tag):
         return self.tints[zlib.crc32(tag.lower().encode()) % len(self.tints)]
@@ -662,13 +664,13 @@ class App:
             for line in ("empty. press a to add, or enjoy it.", "? for all the keys"):
                 put(y, max(2, (w - len(line)) // 2), line, C["dim"]); y += 1
             put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
-        foot = self.msg or ("moving it:  hold m + ↑↓  ·  let go to put it down  ·  esc put back" if self.grab else None) or ("← goals  a add to it  ⏎ done  → working  h back to the pile  e edit  ? all keys" if self.from_goal
+        foot = self.msg or ("moving it:  ↑↓ move  ·  any other key puts it down  ·  esc put back" if self.grab else None) or ("← goals  a add to it  ⏎ done  → working  h back to the pile  e edit  ? all keys" if self.from_goal
                             else "a add  ⏎ done  → working  e edit  / find  c cal  w week" + ("  g goals" if GOALS_ON else "") + "  ? all keys")
         put(h - 1, 2, foot, C["now"] if self.msg else C["dim"])
         s.refresh()
 
     KEYS = [                                              # (group, [(keys, what)])
-        ("move", [("↑ ↓  j k", "up / down"), ("m + ↑↓", "hold m and move it; let go to drop"), ("PgUp PgDn", "page"),
+        ("move", [("↑ ↓  j k", "up / down"), ("m  ↑↓", "move it: m, arrows, then carry on"), ("PgUp PgDn", "page"),
                   ("Home End", "top / bottom"), ("] [", "next / previous section")]),
         ("change", [("⏎  space", "done (again to undo)"), ("→  l", "into working (max 3)"), ("←", "back to the pile"),
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
@@ -721,7 +723,7 @@ class App:
             if n == self.cpick: put(y, left - 2, "↕" if self.grab is i else "▍", C["now"] if self.grab is i else C["accent"])
             put(y, left, "·", C["next"])
             put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], (C["now"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
-        foot = ("moving it:  hold m + ←→ a day, ↑↓ a week  ·  let go to put it down  ·  esc put back" if self.grab
+        foot = ("moving it:  ←→ a day  ↑↓ a week  ·  any other key puts it down  ·  esc put back" if self.grab
                 else "←→↑↓ day/week  m move the to-do  tab pick  [ ] month  . today  t home")
         put(h - 1, 2, self.msg or foot, C["now"] if self.msg else C["dim"])
         self.scr.refresh()
@@ -924,11 +926,9 @@ class App:
         self.commit(); self.move(0)
         while True:
             self.draw(); self.msg = ""
-            self.scr.timeout(GRAB_LETGO_MS if self.grab else -1)   # moving: a pause puts it down
             k = self.key()
-            if k == "TIMEOUT": k = "\n" if self.grab else None
             if k is None: continue
-            if self.grab and k != "q": self.grab_keys(k); continue   # moving a to-do: arrows, ⏎ / esc
+            if self.grab and self.grab_keys(k): continue   # moving a to-do: arrows move it, any other key puts it down
             it = self.sel(); page = max(1, self.scr.getmaxyx()[0] - 6)
             if k == "q": return                            # q quits, whatever page you're on
             if k == "\x1b":                                # esc steps back a page
