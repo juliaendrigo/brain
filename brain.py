@@ -61,8 +61,18 @@ def load():
     except (FileNotFoundError, json.JSONDecodeError):
         return []
 
+def backup():
+    """Once a day, before the first change, keep a copy of the list as it was: todos.json.bak."""
+    bak = DB + ".bak"
+    try:
+        if os.path.exists(DB) and (not os.path.exists(bak) or
+                                   date.fromtimestamp(os.path.getmtime(bak)) != date.today()):
+            with open(DB, "rb") as src, open(bak, "wb") as dst: dst.write(src.read())
+    except OSError: pass
+
 def save(items):
     os.makedirs(os.path.dirname(DB), exist_ok=True)
+    backup()
     tmp = DB + ".tmp"
     with open(tmp, "w") as f:
         json.dump(items, f, indent=1)
@@ -198,7 +208,7 @@ def preview(text):
     it, out = parse(text), []
     sec = section(it)
     out.append(("→ " + LABEL[sec], sec))
-    if it["pri"]: out.append(("!" * it["pri"], "now"))
+    if it["pri"]: out.append(("!" * it["pri"], "pri"))
     if it["due"]: out.append((short_date(it["due"]), "late" if days_left(it) < 0 else "dim"))
     if it["every"]: out.append(("↻ " + every_words(it["every"]), "dim"))
     out += [("@" + t, "tag") for t in it["tags"]]
@@ -225,6 +235,7 @@ def score(it):
 def section(it):
     st = it["state"]
     if st in ("now", "blocked", "done"): return st
+    if it["pri"] and not it.get("parent"): return "next"      # anything marked ! is next
     d = days_left(it)
     return "next" if score(it) >= 4 or (d is not None and d <= 2) else "later"
 
@@ -355,11 +366,12 @@ class App:
             curses.use_default_colors()
             dim = 8 if curses.COLORS >= 16 else 7
             if curses.COLORS >= 256:
-                # soft xterm-256 shades: steel blue, amber, rose, leaf, grey, teal, dusty pink
-                pal = [67, 179, 167, 107, 243, 73, 175]
+                # soft xterm-256 shades: steel blue, lavender (working), rose, leaf, grey, teal, dusty pink
+                pal = [67, 140, 167, 107, 243, 73, 175]
             else:
-                pal = [4, 3, 1, 2, dim, 6, 5]
+                pal = [4, 5, 1, 2, dim, 6, 5]
             for n, c in enumerate(pal, 1): curses.init_pair(n, c, -1)
+            curses.init_pair(20, 179 if curses.COLORS >= 256 else 3, -1)   # amber: ! priority and messages
             # tags: each name always gets the same soft tint (plain grey on small palettes)
             tints = [67, 108, 138, 143, 103, 73, 137, 96] if curses.COLORS >= 256 else [dim]
             for n, c in enumerate(tints, 8): curses.init_pair(n, c, -1)
@@ -367,9 +379,9 @@ class App:
             self.C = {"accent": curses.color_pair(1), "now": curses.color_pair(2),
                       "blocked": curses.color_pair(3), "done": curses.color_pair(4),
                       "dim": curses.color_pair(5), "next": curses.color_pair(6),
-                      "later": curses.color_pair(5), "pink": curses.color_pair(7)}
+                      "later": curses.color_pair(5), "pink": curses.color_pair(7), "pri": curses.color_pair(20)}
         except curses.error:                              # a terminal without colours: plain text, still works
-            plain = {k: 0 for k in ("accent", "now", "blocked", "done", "next", "pink")}
+            plain = {k: 0 for k in ("accent", "now", "blocked", "done", "next", "pink", "pri")}
             self.C = {**plain, "dim": curses.A_DIM, "later": curses.A_DIM}
             self.tints = [0]
 
@@ -654,17 +666,17 @@ class App:
                 on = n == self.cur
                 mark = {"done": "✓", "now": "●", "blocked": "◌"}.get(sec, "·")
                 moving = self.grab is not None and self.grab is x
-                put(y, 2, "↕" if moving else "▍" if on else " ", C["now"] if moving else C["accent"])
+                put(y, 2, "↕" if moving else "▍" if on else " ", C["pri"] if moving else C["accent"])
                 ind = 4 + 3 * depth
                 if depth: put(y, ind - 2, "└", C["dim"])
                 put(y, ind, mark, C[sec])
                 body = ("!" * x["pri"] + " " if x["pri"] else "") + x["text"]
                 attr = C["dim"] if sec in ("done", "later") else 0
                 if x["pri"] and sec != "done":                # ! items get a soft highlighter tint
-                    attr = C["now"]
+                    attr = C["pri"]
                 put(y, ind + 2, body, attr | (curses.A_BOLD if on else 0))
                 if x["pri"] and sec != "done":
-                    put(y, ind + 2, "!" * x["pri"], C["now"] | curses.A_BOLD)
+                    put(y, ind + 2, "!" * x["pri"], C["pri"] | curses.A_BOLD)
                 hn = "  ".join(b for b in (progress(self.items, x), hint(x, sec)) if b)
                 if hn and ind + len(body) + len(hn) + 6 < w:
                     late = days_left(x) is not None and days_left(x) < 0 and sec != "done"
@@ -681,7 +693,7 @@ class App:
             put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
         foot = self.msg or ("moving it:  ↑↓ move  ·  any other key puts it down  ·  esc put back" if self.grab else None) or ("← goals  a add to it  ⏎ done  → working  h back to the pile  e edit  ? all keys" if self.from_goal
                             else "a add  ⏎ done  → working  e edit  / find  c cal  w week" + ("  g goals" if GOALS_ON else "") + "  ? all keys")
-        put(h - 1, 2, foot, C["now"] if self.msg else C["dim"])
+        put(h - 1, 2, foot, C["pri"] if self.msg else C["dim"])
         s.refresh()
 
     KEYS = [                                              # (group, [(keys, what)])
@@ -724,7 +736,7 @@ class App:
                     late = day < today
                     hot = any(i["pri"] for i in items)
                     dot = "•"                                     # one size for every day, so nothing touches the highlight
-                    put(y, x + 3, dot, C["blocked"] if late else C["now"] if hot else C["next"])
+                    put(y, x + 3, dot, C["blocked"] if late else C["pri"] if hot else C["next"])
             y += 1
         # the selected day
         y += 1
@@ -735,12 +747,12 @@ class App:
         if not todo: put(y, left, "nothing due.", C["dim"])
         for n, i in enumerate(todo[:max(1, h - y - 3)]):
             hot = i["pri"] > 0
-            if n == self.cpick: put(y, left - 2, "↕" if self.grab is i else "▍", C["now"] if self.grab is i else C["accent"])
+            if n == self.cpick: put(y, left - 2, "↕" if self.grab is i else "▍", C["pri"] if self.grab is i else C["accent"])
             put(y, left, "·", C["next"])
-            put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], (C["now"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
+            put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], (C["pri"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
         foot = ("moving it:  ←→ a day  ↑↓ a week  ·  any other key puts it down  ·  esc put back" if self.grab
                 else "←→↑↓ day/week  m move the to-do  tab pick  [ ] month  . today  t home")
-        put(h - 1, 2, self.msg or foot, C["now"] if self.msg else C["dim"])
+        put(h - 1, 2, self.msg or foot, C["pri"] if self.msg else C["dim"])
         self.scr.refresh()
 
     def draw_week(self, h, w):
@@ -749,7 +761,7 @@ class App:
         for y, row in enumerate(lines[:h - 4], 2):
             self.put_parts(y, 4, row, w)
         if len(lines) > h - 4: self.scr.addnstr(h - 2, 4, f"… {len(lines) - (h - 4)} more lines", w - 5, self.C["dim"])
-        self.scr.addnstr(h - 1, 2, self.msg or "← older  → newer  w/esc back", w - 3, self.C["now"] if self.msg else self.C["dim"])
+        self.scr.addnstr(h - 1, 2, self.msg or "← older  → newer  w/esc back", w - 3, self.C["pri"] if self.msg else self.C["dim"])
         self.scr.refresh()
 
     def goal_order(self):
@@ -765,7 +777,7 @@ class App:
             for n, line in enumerate(("no goals yet.", "", "a  add one, with a tag:  run a marathon @marathon",
                                       "   every to-do tagged @marathon then counts towards it.")):
                 put(4 + n, 4, line, C["dim"])
-            put(h - 1, 2, self.msg or "a add goal  u undo  t home", C["now"] if self.msg else C["dim"]); s.refresh(); return
+            put(h - 1, 2, self.msg or "a add goal  u undo  t home", C["pri"] if self.msg else C["dim"]); s.refresh(); return
         order = self.goal_order()
         self.gcur = max(0, min(self.gcur, len(order) - 1))
         rows, n_done = [], sum(1 for g in order if g.get("done_at"))   # (index in order, kind, data)
@@ -813,7 +825,7 @@ class App:
                 if hn and 12 + len(data["text"]) + len(hn) < w: put(y, w - len(hn) - 3, hn, C["dim"])
             y += 1
         foot = "a add goal  A add a to-do  ⏎ achieved  → its to-dos  e edit  ⌫ drop  t home"
-        s.addnstr(h - 1, 2, self.msg or foot, w - 3, C["now"] if self.msg else C["dim"])
+        s.addnstr(h - 1, 2, self.msg or foot, w - 3, C["pri"] if self.msg else C["dim"])
         s.refresh()
 
     def goal_keys(self, k):
