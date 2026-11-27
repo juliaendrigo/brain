@@ -622,7 +622,7 @@ class App:
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
         ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
                         ("/", "find  (@tag: just that tag)")]),
-        ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("g", "goals (same keys: a A e ⌫ ⌥↑↓ u)"), ("?", "these keys"), ("q", "quit")]),
+        ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("g", "goals (same keys: a A e ⌫ ⌥↑↓ u)"), ("?", "these keys"), ("esc", "back a page"), ("q", "quit, from anywhere")]),
         ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
                          ("^3d ^2w", "in 3 days, 2 weeks"), ("^5/12 ^5/12/27", "day/month(/year)"),
                          ("^eom ^eoy ^eojul", "end of month / year"), ("15m 2h", "how long it takes"),
@@ -821,25 +821,28 @@ class App:
             last = n == len(pages) - 1
             s.addnstr(h - 1, 3, "any key to go back" if last else "any key for more  ·  esc back", max(0, w - 4), C["dim"])
             s.refresh()
-            if s.get_wch() == "\x1b" and not last: break
+            k = s.get_wch()
+            if k == "q": return "q"
+            if k == "\x1b" and not last: break
 
     def run(self):
         self.commit(); self.move(0)
         while True:
             self.draw(); self.msg = ""
             k = self.key(); it = self.sel(); page = max(1, self.scr.getmaxyx()[0] - 6)
-            if k in ("q", "\x1b"):
+            if k == "q": return                            # q quits, whatever page you're on
+            if k == "\x1b":                                # esc steps back a page
                 if self.gview: self.gview = False
                 elif self.wk is not None: self.wk = None
                 elif self.focus: self.focus = False
                 elif self.cal: self.cal = False
                 elif self.flt: self.flt = ""; self.commit(); self.move(0)
-                elif k == "q": return
             elif k == curses.KEY_RESIZE: pass
             elif k == "t":                                 # home: the plain board, from anywhere
                 self.focus = self.cal = self.gview = False; self.wk = None
                 if self.flt: self.flt = ""; self.commit(); self.move(0)
-            elif k == "?": self.help()
+            elif k == "?":
+                if self.help() == "q": return
             elif k == "f": self.focus = not self.focus; self.cal = self.gview = False; self.wk = None
             elif k == "c": self.cal = not self.cal; self.focus = self.gview = False; self.wk = None
             elif k == "w": self.wk = None if self.wk is not None else 0; self.focus = self.cal = self.gview = False
