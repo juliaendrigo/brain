@@ -1256,7 +1256,9 @@ class App:
             if page and x + cw - 4 > w - 2: pages.append(page); page, x = [], 5
             page.append((c, kw, x)); x += cw
         pages.append(page)
-        for n, page in enumerate(pages):
+        n = 0
+        while True:                                        # scrolling (arrow keys) only moves between pages
+            page, last = pages[n], n == len(pages) - 1
             s.erase()
             put(1, 3, "▍keys", C["accent"] | curses.A_BOLD)
             if len(pages) > 1: put(1, 11, f"{n + 1}/{len(pages)}", C["dim"])
@@ -1267,16 +1269,20 @@ class App:
                     for keys, what in rows:
                         put(y, x, keys); put(y, x + kw, what, C["dim"]); y += 1
                     y += 1
-            aw = max(len(l) for l in LOGO); lx = w - aw - 3          # the brain against the right edge, as before
+            aw = max(len(l) for l in LOGO); lx = w - aw - 3          # the brain against the right edge
             end = page[-1][2] + dict((id(c), cw) for c, (_, cw) in zip(cols, widths))[id(page[-1][0])] - 4
-            if n == len(pages) - 1 and lx >= end + 2 and h > len(LOGO) + 6:
+            if last and lx >= end + 2 and h > len(LOGO) + 6:
                 for k, line in enumerate(LOGO): put(3 + k, lx, line, C["pink"])
-            last = n == len(pages) - 1
-            s.addnstr(h - 1, 3, "any key to go back" if last else "any key for more  ·  esc back", max(0, w - 4), C["dim"])
+            more = "↓ more  ·  " if not last else ""
+            back = "↑ back  ·  " if n else ""
+            s.addnstr(h - 1, 3, f"{more}{back}esc close", max(0, w - 4), C["dim"])
             s.refresh()
-            k = s.get_wch()
+            k = self.key()
             if k == "q": return "q"
-            if k == "\x1b" and not last: break
+            if k in ("\x1b", "?"): return
+            if k in (curses.KEY_DOWN, curses.KEY_RIGHT, curses.KEY_NPAGE, " ", "j", "l"): n = min(len(pages) - 1, n + 1)
+            elif k in (curses.KEY_UP, curses.KEY_LEFT, curses.KEY_PPAGE, "k", "h"): n = max(0, n - 1)
+            elif k == curses.KEY_RESIZE: return self.help()   # the window changed size: lay the pages out again
 
     def run(self):
         self.refresh(); self.move(0)                       # opening t changes nothing on disk
