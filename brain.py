@@ -357,24 +357,15 @@ ORDER = ["now", "next", "blocked", "later", "done"]
 LABEL = {"now": "working", "next": "next", "blocked": "blocked", "later": "idle", "done": "done"}
 
 KEYS = [                                                  # (group, [(keys, what)]): the keys page and `t help`
-    ("move around", [("↑ ↓  j k", "up / down"), ("PgUp PgDn", "a page"), ("Home End", "top / bottom"),
-                     ("[ ]", "previous / next section")]),
-    ("change", [("⏎  space", "done / not done"), ("→", "into working"), ("←", "back to the pile"),
-                ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest / un-nest"),
-                ("⌥↑ ⌥↓", "move up / down")]),
-    ("add & edit", [("a", "add"), ("A", "add inside"), ("e", "edit"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
-                    ("/", "find  (@tag: a tag)")]),
-    ("views", [("t", "home"), ("f", "focus"), ("c", "calendar"), ("w", "last 7 days  (← →)"),
-               ("?", "keys"), ("esc", "back"), ("q", "quit")]),
-    ("in focus", [("↑ ↓", "pick (the pink bar)"), ("⏎ ← b e", "as on the board"), ("⌥↑ ⌥↓", "move up / down"),
-                  ("s", "timer: start / pause"), ("25 then s", "countdown, in minutes"), ("0", "reset the timer")]),
-    ("in the calendar", [("← → ↑ ↓", "a day / a week"), ("⌥ + arrows", "move the to-do"), ("Tab", "pick a to-do"),
-                         ("[ ]", "month"), (".", "today"), ("a", "add on that day")]),
-    ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^fri ^tom ^3d", "due"),
-                     ("^5 ^5/12 ^5/12/27", "a date"), ("^eom ^eoy ^eojul", "end of month / year"),
-                     ("*weekly *mon *2w", "repeats")]),
+    ('move around', [('↑ ↓  j k', 'up / down'), ('PgUp PgDn', 'a page'), ('Home End', 'top / bottom'), ('[ ]', 'previous / next section')]),
+    ('status', [('⏎  space', 'done / not done'), ('→', 'into working'), ('←', 'back to the pile'), ('b', 'blocked'), ('1 2 3  + -', 'priority'), ('Tab  ⇧Tab', 'nest / un-nest'), ('⌥↑ ⌥↓', 'move up / down')]),
+    ('add & edit', [('a', 'add'), ('A', 'add inside'), ('e', 'edit'), ('⌫  x', 'drop'), ('u  r', 'undo / redo'), ('/', 'find  (@tag: a tag)')]),
+    ('when adding', [('! !! !!!', 'priority'), ('@word', 'tag'), ('^fri ^tom ^3d', 'due'), ('^5 ^5/12 ^5/12/27', 'a date'), ('^eom ^eoy ^eojul', 'end of month / year'), ('*weekly *mon *2w', 'repeats')]),
+    ('views', [('t', 'home'), ('f', 'focus'), ('c', 'calendar'), ('w', 'last 7 days  (← →)'), ('?', 'keys'), ('esc', 'back'), ('q', 'quit')]),
+    ('in focus', [('↑ ↓', 'pick (the pink bar)'), ('⏎ ← b e', 'as on the board'), ('⌥↑ ⌥↓', 'move up / down'), ('s', 'timer: start / pause'), ('25 then s', 'countdown, in minutes'), ('0', 'reset the timer')]),
+    ('in calendar', [('← → ↑ ↓', 'a day / a week'), ('⌥ + arrows', 'move the to-do'), ('Tab', 'pick a to-do'), ('[ ]', 'month'), ('.', 'today'), ('a', 'add on that day')]),
 ]
-if GOALS_ON: KEYS[3][1].insert(4, ("g", "goals"))
+if GOALS_ON: KEYS[4][1].insert(4, ("g", "goals"))
 
 def terminal_needs_setup():
     """True in Apple's Terminal when its default profile doesn't send ⌥↑ ⌥↓ yet (t setup fixes that)."""
@@ -942,7 +933,7 @@ class App:
                 put(y, max(2, (w - len(line)) // 2), line, C["dim"]); y += 1
             put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
         foot = self.msg or ("← goals  a add to it  ⏎ done  → working  e edit  ? all keys" if self.from_goal
-                            else "a add  ⏎ done  → working  e edit  / find  c cal  w week" + ("  g goals" if GOALS_ON else "") + "  ? all keys")
+                            else "a add  ⏎ done  → working  e edit  / find  f focus  c cal  w week" + ("  g goals" if GOALS_ON else "") + "  ? keys")
         put(h - 1, 2, foot, C["accent"] if self.msg else C["dim"])
         s.refresh()
 
@@ -995,7 +986,7 @@ class App:
             if hn: self.put_hint(put, y + 1, mid(hn), hn, C["dim"])
             y += 3
         foot = ("s start the countdown  ⌫ fix  esc cancel" if self.sw_entry
-                else "↑↓ pick  ⏎ done  ← back  ⌥↑↓ order  s timer  type minutes for a countdown  esc back")
+                else "↑↓ pick  ⏎ done  ⌥↑↓ order  s timer  t home  c cal  w week  ? keys")
         put(h - 1, 2, self.msg or foot, C["accent"] if self.msg else C["dim"])
         s.refresh()
 
@@ -1041,7 +1032,7 @@ class App:
             if n == self.cpick and len(todo) > 1: put(y, left - 2, "▍", C["accent"])
             put(y, left, "·", C["next"])
             put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], (C["pri"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
-        foot = "←→↑↓ day / week  ⌥ + arrows move the to-do  tab pick  [ ] month  . today  a add"
+        foot = "←→↑↓ day  ⌥ move  tab pick  [ ] month  t home  f focus  w week  ? keys"
         put(h - 1, 2, self.msg or foot, C["accent"] if self.msg else C["dim"])
         self.scr.refresh()
 
@@ -1051,7 +1042,7 @@ class App:
         for y, row in enumerate(lines[:h - 4], 2):
             self.put_parts(y, 4, row, w)
         if len(lines) > h - 4: self.scr.addnstr(h - 2, 4, f"… {len(lines) - (h - 4)} more lines", w - 5, self.C["dim"])
-        self.scr.addnstr(h - 1, 2, self.msg or "← older  → newer  esc back", w - 3, self.C["accent"] if self.msg else self.C["dim"])
+        self.scr.addnstr(h - 1, 2, self.msg or "← older  → newer  t home  f focus  c cal  ? keys", w - 3, self.C["accent"] if self.msg else self.C["dim"])
         self.scr.refresh()
 
     def goal_order(self):
