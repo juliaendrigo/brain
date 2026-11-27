@@ -1192,6 +1192,7 @@ class App:
             except curses.error: k = None
             s.timeout(-1)
             return k
+        if not os.path.exists(CONFIG): save_config({})    # seen once: plain t opens the board from now on
         skip = False
         # 1. the brain draws itself in, dot by dot, sweeping left to right
         dots = [(c * 2 + dx, r * 4 + dy, bit) for r, line in enumerate(LOGO) for c, ch in enumerate(line)
@@ -1634,7 +1635,9 @@ def main():
         if not args:
             os.environ.setdefault("ESCDELAY", "25")  # snappy esc
             load()                                   # a damaged list stops here, before anything is drawn
+            first = not os.path.exists(CONFIG) and not os.path.exists(DB)   # a brand-new install
             if restart_still_needed(): curses.wrapper(lambda s: App(s).restart_page())
+            elif first: curses.wrapper(lambda s: App(s).welcome())        # the very first time: the welcome
             else: curses.wrapper(lambda s: App(s).run())
         elif args == ["ls"]:
             print_board(load())
