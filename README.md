@@ -50,7 +50,7 @@ Your to-dos sit in a few sections:
 
 `a` adds, `⏎` ticks off, `→` starts working on it, `⌥↑` `⌥↓` move it, `/` searches,
 `c` opens the calendar, `f` is focus mode, `w` looks back at the last 7 days.
-`?` shows every key.
+`?` shows every key (scroll it with the arrows); every page's bottom bar shows the keys to the others.
 
 ### Adding
 

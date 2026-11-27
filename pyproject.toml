@@ -1,6 +1,6 @@
 [project]
 name = "brain"
-version = "0.1.0"
+version = "1.2.0"
 description = "A calm to-do list for the terminal"
 readme = "README.md"
 license = "MIT"
