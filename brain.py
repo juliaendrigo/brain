@@ -76,15 +76,25 @@ def brain_frame(f):
 BRAIN_FRAMES = [brain_frame(f) for f in range(10)]       # a 10-second loop
 
 def logo_with(text, row=3, base=None, nudge=0):
-    """The brain with `text` in its middle row; the dots just around it thinned so it reads (like LOGO_WORD)."""
+    """The brain with `text` in its middle row, in a soft oval clearing: dots near the text go, and at the
+    oval's edge only some do, so the clearing has a fuzzy border rather than a box. The fuzz is fixed per
+    dot (it doesn't flicker while the brain twinkles)."""
     base = base or LOGO
     W = max(len(l) for l in base); lines = [list(l.ljust(W, "\u2800")) for l in base]
-    c0 = (W - len(text)) // 2 + nudge; lo, hi = max(0, c0 - 1), min(W, c0 + len(text) + 1)
-    def keep(ch, bits): o = ord(ch) - 0x2800; return chr(0x2800 + (o & bits)) if 0 <= o < 256 else ch
-    for c in range(lo, hi):
-        lines[row][c] = "\u2800"
-        lines[row - 1][c] = keep(lines[row - 1][c], 0x1B)    # above: only the upper dots
-        lines[row + 1][c] = keep(lines[row + 1][c], 0xE4)    # below: only the lower dots
+    c0 = (W - len(text)) // 2 + nudge
+    cx, cy = (c0 + len(text) / 2) * 2, row * 4 + 1.5      # the oval's centre, in dots
+    rx, ry = len(text) + 2.5, 5.0                           # its half-width and half-height, in dots
+    for r, cells in enumerate(lines):
+        for c, ch in enumerate(cells):
+            o = ord(ch) - 0x2800
+            if not 0 < o < 256 or (r == row and c0 <= c < c0 + len(text)): continue
+            for (dx, dy), bit in BRAILLE_BITS.items():
+                if not o & bit: continue
+                x, y = c * 2 + dx, r * 4 + dy
+                d = (((x - cx) / rx) ** 2 + ((y - cy) / ry) ** 2) ** 0.5
+                fuzz = (x * 7 + y * 13) % 10 / 10                  # a fixed 0-1 value per dot
+                if d < 0.8 or (d < 1.2 and fuzz < (1.2 - d) / 0.4): o &= ~bit
+            cells[c] = chr(0x2800 + o)
     lines[row][c0:c0 + len(text)] = list(text)
     return ["".join(l).rstrip("\u2800") for l in lines]
 
