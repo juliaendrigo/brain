@@ -19,6 +19,7 @@ Quick-add syntax (anywhere in the text):
   t goals           your goals, and the to-dos moving each one
 
 Goals: press y. Each goal has a tag; every to-do with that tag counts towards it.
+The board's keys work on goals too: a adds a goal, A adds a to-do inside it, e, ⌫, ⌥↑↓, u.
 """
 import calendar, collections, curses, json, os, re, sys, time, uuid, zlib
 from datetime import date, timedelta
@@ -324,7 +325,7 @@ class App:
         self.cur, self.top, self.flt, self.msg = 0, 0, "", ""
         self.undo, self.redo = [], []                         # snapshots: back / forward
         self.focus, self.wk = False, None                  # wk: which week the look-back shows
-        self.goals, self.gview, self.gcur, self.gdel = load_goals(), False, 0, None
+        self.goals, self.gview, self.gcur = load_goals(), False, 0
         self.cal, self.day = False, date.today()
         self.quote = QUOTES[date.today().toordinal() % len(QUOTES)]
         _cursor(0); curses.use_default_colors()
@@ -346,16 +347,17 @@ class App:
 
     def commit(self):
         save(self.items); self.rows = board(self.items, self.flt)
+        if hasattr(self, "goals"): save_goals(self.goals)
 
     def snap(self):
         """Remember the board before a change. A new change forgets anything you could redo."""
-        self.undo = (self.undo + [json.dumps(self.items)])[-50:]; self.redo = []
+        self.undo = (self.undo + [json.dumps([self.items, self.goals])])[-50:]; self.redo = []
 
     def step(self, back):
         """u steps back through changes, r steps forward again."""
         src, dst = (self.undo, self.redo) if back else (self.redo, self.undo)
         if not src: self.msg = "nothing to undo." if back else "nothing to redo."; return
-        dst.append(json.dumps(self.items)); self.items = json.loads(src.pop())
+        dst.append(json.dumps([self.items, self.goals])); self.items, self.goals = json.loads(src.pop())
         self.commit(); self.move(0)
         self.msg = (f"undone. r to redo." if back else "redone.") + (f"  ({len(src)} more)" if src else "")
 
@@ -594,7 +596,7 @@ class App:
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
         ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
                         ("/", "find (esc clears)")]),
-        ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("y", "goals"), ("?", "these keys"), ("q", "quit")]),
+        ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("y", "goals (same keys: a A e ⌫ ⌥↑↓ u)"), ("?", "these keys"), ("q", "quit")]),
         ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
                          ("^3d ^2w", "in 3 days, 2 weeks"), ("^5/12 ^5/12/27", "day/month(/year)"),
                          ("^eom ^eoy ^eojul", "end of month / year"), ("15m 2h", "how long it takes"),
@@ -655,10 +657,10 @@ class App:
         s, C = self.scr, self.C
         put = lambda y, x, t, a=0: s.addnstr(y, x, t, max(0, w - x - 1), a) if 2 <= y < h - 1 else None
         if not self.goals:
-            for n, line in enumerate(("no goals yet.", "", "n  add one, with a tag:  run a marathon @marathon",
+            for n, line in enumerate(("no goals yet.", "", "a  add one, with a tag:  run a marathon @marathon",
                                       "   every to-do tagged @marathon then counts towards it.")):
                 put(4 + n, 4, line, C["dim"])
-            put(h - 1, 2, self.msg or "n new goal  y/esc back", C["now"] if self.msg else C["dim"]); s.refresh(); return
+            put(h - 1, 2, self.msg or "a add goal  u undo  t home", C["now"] if self.msg else C["dim"]); s.refresh(); return
         self.gcur = max(0, min(self.gcur, len(self.goals) - 1))
         rows = []                                          # (goal index, kind, data)
         for n, g in enumerate(self.goals):
@@ -692,36 +694,47 @@ class App:
                 hn = hint(data, section(data)).replace("@" + self.goals[n]["tag"], "").strip()
                 if hn and 12 + len(data["text"]) + len(hn) < w: put(y, w - len(hn) - 3, hn, C["dim"])
             y += 1
-        foot = "a add a to-do  ⏎ its to-dos  n new goal  e edit  x remove  esc back"
+        foot = "a add goal  A add a to-do to it  ⏎ its to-dos  e edit  ⌫ drop  ⌥↑↓ reorder  t home"
         put(h - 1, 2, self.msg or foot, C["now"] if self.msg else C["dim"]); s.addnstr(h - 1, 2, self.msg or foot, w - 3, C["now"] if self.msg else C["dim"])
         s.refresh()
 
     def goal_keys(self, k):
+        """The board's keys, on goals: a adds one, A adds a to-do inside it, e edits, ⌫ drops (u undoes)."""
         g = self.goals[self.gcur] if self.goals else None
-        if k != "x": self.gdel = None
-        if k in ("j", curses.KEY_DOWN): self.gcur = min(len(self.goals) - 1, self.gcur + 1)
-        elif k in ("k", curses.KEY_UP): self.gcur = max(0, self.gcur - 1)
-        elif k == "n":
-            t = self.prompt("new goal  ", "")
+        last, page = len(self.goals) - 1, max(1, self.scr.getmaxyx()[0] // 4)
+        if k in ("j", curses.KEY_DOWN, "\x0e"): self.gcur = min(last, self.gcur + 1)
+        elif k in ("k", curses.KEY_UP, "\x10"): self.gcur = max(0, self.gcur - 1)
+        elif k in (curses.KEY_NPAGE, "\x04"): self.gcur = min(last, self.gcur + page)
+        elif k in (curses.KEY_PPAGE, "\x15"): self.gcur = max(0, self.gcur - page)
+        elif k in ("g", curses.KEY_HOME): self.gcur = 0
+        elif k in ("G", curses.KEY_END): self.gcur = max(0, last)
+        elif k == "u": self.step(True)
+        elif k in ("r", "\x12"): self.step(False)
+        elif k in ("a", "o"):
+            t = self.prompt("add goal  ", "")
             if t and t.strip():
                 ng = parse_goal(t); ng["id"], ng["created"] = uuid.uuid4().hex[:8], time.time()
-                self.goals.append(ng); save_goals(self.goals); self.gcur = len(self.goals) - 1
+                self.snap(); self.goals.append(ng); self.commit(); self.gcur = len(self.goals) - 1
                 self.msg = f"to-dos tagged @{ng['tag']} now count towards it."
         elif not g: return
-        elif k in ("a", "o"):
-            t = self.prompt(f"add for “{g['name'][:30]}”  ", f"@{g['tag']} ", show=True)
+        elif k in ("MOVE_UP", "MOVE_DOWN"):
+            j = self.gcur + (-1 if k == "MOVE_UP" else 1)
+            if 0 <= j <= last:
+                self.snap(); self.goals[self.gcur], self.goals[j] = self.goals[j], self.goals[self.gcur]
+                self.gcur = j; self.commit()
+        elif k in ("A", "O"):
+            t = self.prompt(f"add inside “{g['name'][:30]}”  ", f"@{g['tag']} ", show=True)
             if t and t.strip():
                 new = parse(t)
                 if g["tag"] not in new["tags"]: new["tags"].append(g["tag"])
                 self.snap(); self.items.append(new); self.commit()
         elif k == "e":
-            t = self.prompt("edit goal  ", f"{g['name']} @{g['tag']}")
-            if t and t.strip(): g.update(parse_goal(t)); save_goals(self.goals)
-        elif k in ("x", "\x7f", "\b", curses.KEY_BACKSPACE, curses.KEY_DC):
-            if self.gdel != g["id"]: self.gdel = g["id"]; self.msg = "press x again to remove this goal (its to-dos stay)."
-            else:
-                self.goals.remove(g); save_goals(self.goals); self.gdel = None; self.msg = "goal removed."
-        elif k in ("\n", "\r", curses.KEY_ENTER):        # the board, showing only this goal's to-dos
+            t = self.prompt("edit  ", f"{g['name']} @{g['tag']}")
+            if t and t.strip(): self.snap(); g.update(parse_goal(t)); self.commit()
+        elif k in ("x", "d", "\x7f", "\b", curses.KEY_BACKSPACE, curses.KEY_DC):
+            self.snap(); self.goals.remove(g); self.commit()
+            self.msg = "dropped (its to-dos stay). u to undo."
+        elif k in ("\n", "\r", curses.KEY_ENTER, " ", "l", "n", curses.KEY_RIGHT):   # into it: the board, just its to-dos
             self.gview = False; self.flt = g["tag"]; self.commit(); self.cur = 0; self.move(0)
 
     def logo(self, top, label=None, art=LOGO):
@@ -908,7 +921,7 @@ def main():
         print()
     elif args == ["goals"]:
         items, goals = load(), load_goals()
-        if not goals: print("\n  no goals yet. open t and press y, then n to add one.\n")
+        if not goals: print("\n  no goals yet. open t and press y, then a to add one.\n")
         for g in goals:
             opened, done, last = goal_stats(items, g)
             print(f"\n  {g['name']}  @{g['tag']}  ({len(opened)} open, {done} done"
