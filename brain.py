@@ -1141,7 +1141,7 @@ class App:
             self.commit(); self.cur = 0; self.move(0)
 
     # ── t welcome ─────────────────────────────────────────────────────
-    def welcome(self):
+    def welcome(self, demo_terminal=False):
         """The intro: the brain draws itself in, what brain is in three lines, a couple of questions.
         Any key skips an animation; esc leaves."""
         s, C = self.scr, self.C
@@ -1223,14 +1223,16 @@ class App:
         name = ask("what should I call you?", "type a name and press ⏎  ·  ⏎ to skip  ·  esc to leave")
         if name is None: return
         if name.strip(): cfg["name"] = name.strip()
-        if terminal_needs_setup():                         # only in Terminal.app, and only if it's needed
+        if demo_terminal or terminal_needs_setup():        # only in Terminal.app, and only if it's needed
             yes = ask("make ⌥ ↑ / ⌥ ↓ move to-dos in Terminal? (y/n)", "it adds two keys to Terminal's settings  ·  esc to leave")
             if yes is None: return
             if yes.strip().lower().startswith("y"):
-                try: setup_terminal(quiet=True); cfg["terminal_setup"] = True
-                except Exception: pass
+                if demo_terminal: cfg["terminal_setup"] = True     # the demo: show it, change nothing
+                else:
+                    try: setup_terminal(quiet=True); cfg["terminal_setup"] = True
+                    except Exception: pass
         os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
-        with open(CONFIG, "w") as f: json.dump(cfg, f, indent=1, ensure_ascii=False)
+        with open(CONFIG, "w") as f: json.dump({k: v for k, v in cfg.items() if not demo_terminal or k != "terminal_setup"}, f, indent=1, ensure_ascii=False)
         # 4. off you go
         for yy in range(y, h): s.move(yy, 0); s.clrtoeol()
         hello = f"nice to meet you, {cfg['name']}." if cfg.get("name") else "all set."
@@ -1545,9 +1547,9 @@ def main():
             print()
         elif args == ["setup"]:
             setup_terminal()
-        elif args == ["welcome"]:
+        elif args in (["welcome"], ["welcome", "--terminal"]):   # --terminal: show the Terminal.app question (a demo)
             os.environ.setdefault("ESCDELAY", "25"); load()
-            curses.wrapper(lambda s: App(s).welcome())
+            curses.wrapper(lambda s: App(s).welcome(demo_terminal="--terminal" in args))
         elif args == ["goals"] and not GOALS_ON:
             print("\n  goals are parked for now.\n")
         elif args == ["goals"]:
