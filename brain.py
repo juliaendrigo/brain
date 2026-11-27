@@ -528,8 +528,8 @@ class App:
             dim = 8 if curses.COLORS >= 16 else 7
             if curses.COLORS >= 256:
                 # gruvbox dark, its softer classic tones, one job per colour: pink highlights and brand,
-                # soft terracotta working, red blocked / late, olive done, grey hints, aqua next (gold priority: pair 20)
-                pal = [175, 173, 167, 106, 245, 72, 175]
+                # warm coral-orange working, red blocked / late, olive done, grey hints, aqua next (gold priority: pair 20)
+                pal = [175, 209, 167, 106, 245, 72, 175]
             else:
                 pal = [5, 4, 1, 2, dim, 6, 5]
             for n, c in enumerate(pal, 1): curses.init_pair(n, c, -1)
