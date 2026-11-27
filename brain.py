@@ -17,7 +17,7 @@ When adding (anywhere in the text):
   ^eom ^eoy ^eojul           end of this month / year / a named month
   *daily *weekly *monthly *yearly *mon *2w   repeats: ticking it off makes the next one
 """
-import calendar, collections, curses, json, os, random, re, shutil, sys, time, unicodedata, uuid, zlib
+import calendar, collections, curses, json, os, random, re, shutil, signal, sys, time, unicodedata, uuid, zlib
 from datetime import date, timedelta
 
 DB = os.path.expanduser("~/.local/share/brain/todos.json")
@@ -518,6 +518,9 @@ def print_board(items):
 
 
 # ── TUI ───────────────────────────────────────────────────────────────
+class Resized(Exception):
+    """The window changed size while t was waiting for a key."""
+
 class Canvas:
     """The screen, painted in gruvbox's own background, with plain text in its text colour.
     (curses' own bkgd() would do this, but macOS's old ncurses mixes it into every colour, turning
@@ -563,6 +566,11 @@ class App:
                 self.undo, self.redo = hist["undo"], hist["redo"]
         except (FileNotFoundError, json.JSONDecodeError, KeyError): pass
         self.cal, self.day = False, date.today()
+        self.waiting = False
+        if hasattr(signal, "SIGWINCH"):                   # the window changed size: stop waiting, redraw
+            def resized(*_):
+                if self.waiting: raise Resized()           # only while waiting for a key, never mid-draw
+            signal.signal(signal.SIGWINCH, resized)
         self.quote = QUOTE
         _cursor(0)
         try:
@@ -661,6 +669,7 @@ class App:
         tags = sorted({t for i in self.items for t in i["tags"]})
         _cursor(1)
         while True:
+            self.fit(); h, w = self.scr.getmaxyx()
             room = w - len(label) - 5
             off = max(0, pos - room)
             self.scr.move(h - 2, 0); self.scr.clrtoeol()
@@ -717,8 +726,11 @@ class App:
 
     def key(self):
         """get_wch, but also understands raw arrow/page sequences terminals sometimes send undecoded."""
+        self.waiting = True
         try: k = self.scr.get_wch()
+        except Resized: return curses.KEY_RESIZE          # the window changed size
         except curses.error: return None                  # focus mode's once-a-second tick
+        finally: self.waiting = False
         if isinstance(k, int):                            # curses decoded it: catch ⌥ + arrows
             moves = {b"kUP3": "MOVE_UP", b"kDN3": "MOVE_DOWN", b"kLFT3": "MOVE_LEFT", b"kRIT3": "MOVE_RIGHT"}
             return moves.get(curses.keyname(k), k)
@@ -827,7 +839,17 @@ class App:
         except curses.error: pass
         s.refresh()
 
+    def fit(self):
+        """Match curses to the window's real size (old ncurses can miss a resize and stay small)."""
+        try: size = os.get_terminal_size(sys.__stdout__.fileno())
+        except (OSError, ValueError): return False
+        h, w = size.lines, size.columns
+        if h and w and (h, w) != self.scr.getmaxyx():
+            curses.resizeterm(h, w); self.scr.clear(); return True
+        return False
+
     def draw(self):
+        self.fit()
         h, w = self.scr.getmaxyx()
         if w < MIN_W or h < MIN_H or (self.cal and h < CAL_H): return self.too_small(w >= MIN_W)
         try: self.paint()
@@ -1252,9 +1274,12 @@ class App:
 
     def help(self):
         """The keys, grouped by what you're doing: columns side by side, more pages if they don't fit."""
-        s, C = self.scr, self.C; h, w = s.getmaxyx()
-        s.timeout(-1)                                      # wait for a key, even if opened from focus
-        if w < MIN_W or h < MIN_H: self.too_small(); s.get_wch(); return
+        self.fit(); s, C = self.scr, self.C; h, w = s.getmaxyx()
+        s.timeout(400)                                     # short waits, so a resize is noticed
+        if w < MIN_W or h < MIN_H:
+            self.too_small(); k = self.key()
+            while k is None and not self.fit(): k = self.key()
+            return self.help() if k in (None, curses.KEY_RESIZE) else None
         def put(y, x, t, a=0):
             if 0 <= y < h - 1 and x < w - 1: s.addnstr(y, x, t, w - x - 1, a)
         cols, col, used = [], [], 0
@@ -1296,20 +1321,22 @@ class App:
             s.addnstr(h - 1, 3, f"{more}{back}esc close", max(0, w - 4), C["dim"])
             s.refresh()
             k = self.key()
+            while k is None and not self.fit(): k = self.key()   # wait for a key, or for the window to change
+            if k is None: return self.help()               # resized: lay the pages out again
             if k == "q": return "q"
             if k in ("\x1b", "?"): return
             if k in ("t", "f", "c", "w") or (k == "g" and GOALS_ON): return k   # a view key: go there
             if k in (curses.KEY_DOWN, curses.KEY_RIGHT, curses.KEY_NPAGE, " ", "j", "l"): n = min(len(pages) - 1, n + 1)
             elif k in (curses.KEY_UP, curses.KEY_LEFT, curses.KEY_PPAGE, "k", "h"): n = max(0, n - 1)
-            elif k == curses.KEY_RESIZE: return self.help()   # the window changed size: lay the pages out again
+            elif k == curses.KEY_RESIZE: self.fit(); return self.help()
 
     def run(self):
         self.refresh(); self.move(0)                       # opening t changes nothing on disk
         while True:
             self.draw(); self.msg = ""
-            self.scr.timeout((100 if self.sw_on else 1000) if self.focus else -1)   # focus: keep the timer moving
+            self.scr.timeout(100 if self.focus and self.sw_on else 400)   # look at the window size a few times a second
             k, self.pending = (self.pending, None) if getattr(self, "pending", None) else (self.key(), None)
-            if k is None: continue
+            if k is None: continue                          # nothing pressed: just redraw (resized? timer?)
             self.sync()                                    # someone else changed the list? use theirs first
             it = self.sel(); page = max(1, self.scr.getmaxyx()[0] - 6)
             if k == "q": return                            # q quits, whatever page you're on
