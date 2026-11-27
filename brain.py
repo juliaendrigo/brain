@@ -43,22 +43,34 @@ LOGO = [l[_pad:].rstrip("\u2800") for l in LOGO]
 # the same brain with its name in the middle (dots around the word thinned so it reads).
 # not shown anywhere yet: kept for later (also in logo-with-name.txt). draw it with self.logo(top, art=LOGO_WORD)
 LOGO_WORD = ["⠀⠀⠀⠀⠀⠀⣀⣤⠤⠤⣒⡒⠤⡲⡖⠢⠤⡤⠤⡀", "⠀⠀⢀⠔⡙⢍⡀⡀⠸⠀⢹⠉⢻⣖⣂⠰⠀⠓⡲⣝⡶⢄", "⢀⠔⠑⢺⡿⢨⠀⠈⠒⠀⠈⠃⠀⠈⠑⡠⠈⠈⠀⠘⡄⠀⡇", "⠀⢇⠚⠫⣴⣀⣀⡀⠀brain⠀⢤⡦⠴⠉⢰⣍⡰⡇", "⠀⠸⢶⡠⠬⠀⠊⠙⣠⠄⡠⠤⠤⢤⣤⣈⣉⡞⠀⡀⠯⡷⠃", "⠀⠀⠀⠈⠉⠑⠢⠤⣧⠀⠁⡂⠀⠧⠤⠘⢁⢴⡪⠔⠉", "⠀⠀⠀⠀⠀⠀⠀⠀⠈⠒⢮⣙⣁⣰⡠⠤⠚⠁"]
+BRAILLE_BITS = {(0, 0): 0x01, (0, 1): 0x02, (0, 2): 0x04, (1, 0): 0x08,      # (dot column, dot row) in a cell
+                (1, 1): 0x10, (1, 2): 0x20, (0, 3): 0x40, (1, 3): 0x80}
+
 def brain_frame(f):
-    """Frame f (0-9) of the brain while the stopwatch runs: the outline stays, the dots inside each cell
-    move to new spots (same number of dots), so it twinkles like neurons firing. Frame 0 is the plain brain."""
+    """Frame f (0-9) of the brain while the stopwatch runs. The outline (every dot within one dot of the
+    brain's edge, seen from any side) never moves; the dots inside move to other spots inside, the same
+    number in each cell, so it twinkles like neurons firing. Frame 0 is the plain brain."""
     if f == 0: return list(LOGO)
-    W = max(len(l) for l in LOGO); rng = random.Random(f * 7919)
-    out = []
-    for row, line in enumerate(LOGO):
-        cells = list(line.ljust(W, "\u2800"))
-        ink = [c for c, ch in enumerate(cells) if ch != "\u2800"]
-        if 0 < row < len(LOGO) - 1 and len(ink) > 2:          # top and bottom rows, and each row's ends, stay
-            for c in range(ink[0] + 1, ink[-1]):
-                o = ord(cells[c]) - 0x2800
-                if 0 < o < 0xFF:
-                    cells[c] = chr(0x2800 + sum(1 << b for b in rng.sample(range(8), bin(o).count("1"))))
-        out.append("".join(cells).rstrip("\u2800"))
-    return out
+    W = max(len(l) for l in LOGO); cells = [list(l.ljust(W, "\u2800")) for l in LOGO]
+    ink = {(c * 2 + dx, r * 4 + dy) for r, row in enumerate(cells) for c, ch in enumerate(row)
+           for (dx, dy), bit in BRAILLE_BITS.items() if 0x2800 <= ord(ch) <= 0x28FF and (ord(ch) - 0x2800) & bit}
+    rows, cols = {}, {}
+    for x, y in ink:
+        rows.setdefault(y, []).append(x); cols.setdefault(x, []).append(y)
+    span = lambda d, k: (min(d[k]), max(d[k])) if k in d else (1, 0)
+    def inside(x, y): (l, r), (t, b) = span(rows, y), span(cols, x); return l <= x <= r and t <= y <= b
+    def edge(x, y):
+        (l, r), (t, b) = span(rows, y), span(cols, x)
+        return x - l <= 1 or r - x <= 1 or y - t <= 1 or b - y <= 1
+    rng = random.Random(f * 7919)
+    for r, row in enumerate(cells):
+        for c, ch in enumerate(row):
+            spots = [(dx, dy) for (dx, dy) in BRAILLE_BITS if inside(c * 2 + dx, r * 4 + dy) and not edge(c * 2 + dx, r * 4 + dy)]
+            moving = [p for p in spots if (c * 2 + p[0], r * 4 + p[1]) in ink]
+            if not moving or len(spots) == len(moving): continue
+            fixed = sum(bit for p, bit in BRAILLE_BITS.items() if (c * 2 + p[0], r * 4 + p[1]) in ink and p not in spots)
+            row[c] = chr(0x2800 + fixed + sum(BRAILLE_BITS[p] for p in rng.sample(spots, len(moving))))
+    return ["".join(row).rstrip("\u2800") for row in cells]
 
 BRAIN_FRAMES = [brain_frame(f) for f in range(10)]       # a 10-second loop
 
@@ -834,7 +846,7 @@ class App:
         nows = self.focus_list()
         self.fcur = max(0, min(getattr(self, "fcur", 0), len(nows) - 1))
         body = max(1, len(nows)) * 3 - 1                  # rows the to-dos take
-        y = min(h // 2, max(2, h - 2 - body))              # the first to-do sits on the middle line
+        y = min(h // 2 - 3, max(2, h - 2 - body))          # the first to-do just above the middle line
         top = y - len(LOGO) - 2                            # the brain right above it
         t = self.watch()
         if t is not None:                                  # the stopwatch, inside the brain
