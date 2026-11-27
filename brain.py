@@ -1298,6 +1298,7 @@ class App:
             k = self.key()
             if k == "q": return "q"
             if k in ("\x1b", "?"): return
+            if k in ("t", "f", "c", "w") or (k == "g" and GOALS_ON): return k   # a view key: go there
             if k in (curses.KEY_DOWN, curses.KEY_RIGHT, curses.KEY_NPAGE, " ", "j", "l"): n = min(len(pages) - 1, n + 1)
             elif k in (curses.KEY_UP, curses.KEY_LEFT, curses.KEY_PPAGE, "k", "h"): n = max(0, n - 1)
             elif k == curses.KEY_RESIZE: return self.help()   # the window changed size: lay the pages out again
@@ -1307,7 +1308,7 @@ class App:
         while True:
             self.draw(); self.msg = ""
             self.scr.timeout((100 if self.sw_on else 1000) if self.focus else -1)   # focus: keep the timer moving
-            k = self.key()
+            k, self.pending = (self.pending, None) if getattr(self, "pending", None) else (self.key(), None)
             if k is None: continue
             self.sync()                                    # someone else changed the list? use theirs first
             it = self.sel(); page = max(1, self.scr.getmaxyx()[0] - 6)
@@ -1325,7 +1326,9 @@ class App:
                 self.focus = self.cal = self.gview = False; self.wk = None; self.from_goal = None
                 if self.flt: self.flt = ""; self.refresh(); self.move(0)
             elif k == "?":
-                if self.help() == "q": return
+                then = self.help()
+                if then == "q": return
+                if then: self.pending = then               # t f c w pressed on the keys page: go there
             elif k == "f": self.focus = not self.focus; self.cal = self.gview = False; self.wk = None; self.fcur = 0
             elif k == "c": self.cal = not self.cal; self.focus = self.gview = False; self.wk = None
             elif k == "w": self.wk = None if self.wk is not None else 0; self.focus = self.cal = self.gview = False
