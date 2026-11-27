@@ -89,6 +89,11 @@ def parse_goal(text):
     tag = tags[0] if tags else re.sub(r"[^a-z0-9]", "", (name.split() or ["goal"])[0].lower()) or "goal"
     return {"name": name, "tag": tag}
 
+def goal_section(opened):
+    """A goal's dot uses the board's colours: the most active section any of its open to-dos is in."""
+    secs = {section(i) for i in opened}
+    return next((s for s in ("now", "next", "blocked", "later") if s in secs), None)
+
 def goal_stats(items, g):
     """Open to-dos (most pressing first), how many done, and days since the last one was done."""
     mine = [i for i in items if g["tag"] in i["tags"]]
@@ -744,8 +749,8 @@ class App:
                 right(y, g, info + (f" · {len(opened)} still open" if opened else ""), 8 + len(g["name"]))
             elif kind == "goal":
                 g, opened, done, last = data
-                moving = last is not None and last <= 30
-                mark, attr = ("●", C["done"]) if moving else ("●", C["next"]) if opened else ("○", C["dim"])
+                sec = goal_section(opened)                 # same colours as the board's sections
+                mark, attr = ("●", C[sec]) if sec else ("○", C["dim"])
                 put(y, 2, "▍" if on else " ", C["accent"]); put(y, 4, mark, attr)
                 put(y, 6, g["name"], curses.A_BOLD if on else 0)
                 info = f"{len(opened)} open · {done} done" + (f" · last {last}d ago" if last is not None else "")
