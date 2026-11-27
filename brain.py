@@ -1286,7 +1286,7 @@ class App:
                     try: setup_terminal(quiet=True)
                     except Exception: pass
                 cfg["terminal_restart_since"] = time.time()
-                if not demo_terminal: save_config(cfg)
+                if not demo_terminal or os.environ.get("BRAIN_DEMO"): save_config(cfg)   # the Terminal demo: its own folder
                 self.restart_page(demo=demo_terminal)
                 return
         save_config(cfg)
