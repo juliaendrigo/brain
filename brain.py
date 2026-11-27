@@ -43,6 +43,22 @@ LOGO = [l[_pad:].rstrip("\u2800") for l in LOGO]
 # the same brain with its name in the middle (dots around the word thinned so it reads).
 # not shown anywhere yet: kept for later (also in logo-with-name.txt). draw it with self.logo(top, art=LOGO_WORD)
 LOGO_WORD = ["⠀⠀⠀⠀⠀⠀⣀⣤⠤⠤⣒⡒⠤⡲⡖⠢⠤⡤⠤⡀", "⠀⠀⢀⠔⡙⢍⡀⡀⠸⠀⢹⠉⢻⣖⣂⠰⠀⠓⡲⣝⡶⢄", "⢀⠔⠑⢺⡿⢨⠀⠈⠒⠀⠈⠃⠀⠈⠑⡠⠈⠈⠀⠘⡄⠀⡇", "⠀⢇⠚⠫⣴⣀⣀⡀⠀brain⠀⢤⡦⠴⠉⢰⣍⡰⡇", "⠀⠸⢶⡠⠬⠀⠊⠙⣠⠄⡠⠤⠤⢤⣤⣈⣉⡞⠀⡀⠯⡷⠃", "⠀⠀⠀⠈⠉⠑⠢⠤⣧⠀⠁⡂⠀⠧⠤⠘⢁⢴⡪⠔⠉", "⠀⠀⠀⠀⠀⠀⠀⠀⠈⠒⢮⣙⣁⣰⡠⠤⠚⠁"]
+def logo_with(text, row=3):
+    """The brain with `text` in its middle row; the dots just around it thinned so it reads (like LOGO_WORD)."""
+    W = max(len(l) for l in LOGO); lines = [list(l.ljust(W, "\u2800")) for l in LOGO]
+    c0 = (W - len(text)) // 2; lo, hi = max(0, c0 - 1), min(W, c0 + len(text) + 1)
+    def keep(ch, bits): o = ord(ch) - 0x2800; return chr(0x2800 + (o & bits)) if 0 <= o < 256 else ch
+    for c in range(lo, hi):
+        lines[row][c] = "\u2800"
+        lines[row - 1][c] = keep(lines[row - 1][c], 0x1B)    # above: only the upper dots
+        lines[row + 1][c] = keep(lines[row + 1][c], 0xE4)    # below: only the lower dots
+    lines[row][c0:c0 + len(text)] = list(text)
+    return ["".join(l).rstrip("\u2800") for l in lines]
+
+def clock(secs):
+    secs = int(secs); hh, mm, ss = secs // 3600, secs // 60 % 60, secs % 60
+    return f"{hh}:{mm:02d}:{ss:02d}" if hh else f"{mm}:{ss:02d}"
+
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
 # only these exact words count (so ^wedding stays text instead of meaning wednesday)
@@ -290,7 +306,7 @@ KEYS = [                                                  # (group, [(keys, what
     ("views", [("t", "home"), ("f", "focus"), ("c", "calendar"), ("w", "the last 7 days"), ("?", "these keys"),
                ("esc", "back a page"), ("q", "quit")]),
     ("in focus", [("↑ ↓", "pick one (the pink bar)"), ("⏎  ←  b  e", "done / back to the pile / blocked / edit it"),
-                  ("⌥↑ ⌥↓", "change the order")]),
+                  ("⌥↑ ⌥↓", "change the order"), ("s  0", "stopwatch in the brain: start / pause · reset")]),
     ("in the calendar", [("← → ↑ ↓", "a day / a week"), ("⌥ + arrows", "move the to-do a day / a week"),
                          ("Tab", "pick which to-do"), ("[ ]", "month"), (".", "today"), ("a", "add on that day")]),
     ("in the last 7 days", [("← →", "older / newer")]),
@@ -452,6 +468,7 @@ class App:
         self.goals, self.gview, self.gcur = goals or [], False, 0
         self.cpick = 0                                     # which of the calendar day's to-dos is picked
         self.fcur = 0                                      # which working to-do is picked in focus
+        self.sw_on, self.sw_start, self.sw_acc = False, 0.0, 0.0   # focus stopwatch (s), kept while t is open
         self.from_goal = None                              # set while looking at one goal's to-dos (← goes back)
         try:                                               # last time's undo history, if nothing changed since
             with open(HISTORY) as f: hist = json.load(f)
@@ -798,7 +815,15 @@ class App:
         body = max(1, len(nows)) * 3 - 1                  # rows the to-dos take
         need = len(LOGO) + 2 + body
         top = max(2, (h - 2 - need) // 2)                   # centred between header and footer
-        y = self.logo(top) + 1 if h - 3 >= need + 2 else max(2, (h - body) // 2)
+        t = self.watch()
+        if t is not None:                                  # the stopwatch, inside the brain
+            tx = clock(t); attr = (C["now"] if self.sw_on else C["dim"]) | curses.A_BOLD
+            drawn = self.logo(top, art=logo_with(tx), word=tx, word_attr=attr) if h - 3 >= need + 2 else top
+            if drawn == top:                               # no room for the brain: just the time
+                put(top, max(2, (w - len(tx)) // 2), tx, attr); y = top + 2
+            else: y = drawn + 1
+        else:
+            y = self.logo(top) + 1 if h - 3 >= need + 2 else max(2, (h - body) // 2)
         mid = lambda t: max(2, (w - dw(t)) // 2)
         if not nows: put(y, mid("nothing on. good."), "nothing on. good.", C["dim"])
         for n, i in enumerate(nows):
@@ -808,14 +833,13 @@ class App:
             hn = hint(i, "now")
             if i["state"] == "now":                       # how long you've been on it
                 i.setdefault("now_at", time.time())       # older to-dos: counted from now (not saved)
-                secs = int(time.time() - i["now_at"]); hh, mm, ss = secs // 3600, secs // 60 % 60, secs % 60
-                clock = f"{hh}:{mm:02d}:{ss:02d}" if hh else f"{mm}:{ss:02d}"
-                full = clock + ("  " + hn if hn else ""); x = mid(full)
-                put(y + 1, x, clock, C["now"])
-                if hn: self.put_hint(put, y + 1, x + len(clock) + 2, hn, C["dim"])
+                spent = clock(time.time() - i["now_at"])
+                full = spent + ("  " + hn if hn else ""); x = mid(full)
+                put(y + 1, x, spent, C["now"])
+                if hn: self.put_hint(put, y + 1, x + len(spent) + 2, hn, C["dim"])
             elif hn: self.put_hint(put, y + 1, mid(hn), hn, C["dim"])
             y += 3
-        put(h - 1, 2, self.msg or "↑↓ pick  ⏎ done  ← back to the pile  ⌥↑↓ change the order  esc back", C["accent"] if self.msg else C["dim"])
+        put(h - 1, 2, self.msg or "↑↓ pick  ⏎ done  ← back to the pile  ⌥↑↓ order  s timer  esc back", C["accent"] if self.msg else C["dim"])
         s.refresh()
 
     def draw_cal(self, put, h, w):
@@ -1002,15 +1026,16 @@ class App:
         return sorted((i for i in self.items if i.get("due") == d.isoformat() and i["state"] != "done"),
                       key=lambda i: (-i["pri"], i["created"]))
 
-    def logo(self, top, label=None, art=LOGO):
+    def logo(self, top, label=None, art=LOGO, word="brain", word_attr=None):
         """Draw the brain centred at row `top`; returns the row below it, or `top` if it doesn't fit."""
         h, w = self.scr.getmaxyx(); aw = max(len(l) for l in art)
         if top + len(art) >= h - 2 or aw + 4 >= w: return top
         left = (w - aw) // 2
         for k, line in enumerate(art):
             self.scr.addnstr(top + k, left, line, w - left - 1, self.C["pink"])
-            if "brain" in line:                           # the word itself a touch stronger
-                self.scr.addstr(top + k, left + line.index("brain"), "brain", self.C["pink"] | curses.A_BOLD)
+            if word in line:                              # the word (or the time) inside it, a touch stronger
+                self.scr.addstr(top + k, left + line.index(word), word,
+                                word_attr if word_attr is not None else self.C["pink"] | curses.A_BOLD)
         if label: self.scr.addnstr(top + len(LOGO) + 1, max(0, (w - len(label)) // 2), label, w - 1, self.C["pink"] | curses.A_BOLD)
         return top + len(LOGO) + (3 if label else 1)
 
@@ -1169,8 +1194,18 @@ class App:
         for f in ("text", "pri", "tags", "due", "every"): it[f] = new[f]
         self.commit(); self.find(it["id"])
 
+    def watch(self):
+        """Seconds on the stopwatch, or None if it hasn't been started."""
+        if not getattr(self, "sw_on", False) and not getattr(self, "sw_acc", 0): return None
+        return self.sw_acc + (time.time() - self.sw_start if self.sw_on else 0)
+
     def focus_keys(self, k):
         """Like the board: every key acts on the selected to-do (the one with the pink bar)."""
+        if k == "s":                                       # the stopwatch in the brain: start / pause / carry on
+            if self.sw_on: self.sw_acc += time.time() - self.sw_start; self.sw_on = False
+            else: self.sw_start, self.sw_on = time.time(), True
+            return
+        if k == "0": self.sw_on, self.sw_acc = False, 0.0; return   # back to the plain brain
         nows = self.focus_list()
         it = nows[self.fcur] if nows and self.fcur < len(nows) else None
         if k in (curses.KEY_UP, "k"): self.fcur = max(0, self.fcur - 1); return
