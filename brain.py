@@ -600,6 +600,7 @@ class App:
                 if self.waiting: raise Resized()           # only while waiting for a key, never mid-draw
             signal.signal(signal.SIGWINCH, resized)
         self.quote = QUOTE
+        self.name = load_config().get("name", "")         # from t welcome
         _cursor(0)
         try:
             curses.use_default_colors()
@@ -933,8 +934,10 @@ class App:
             for n, line in enumerate((f"nothing matches /{self.flt}.", "esc clears the search.")):
                 put(h // 2 - 1 + n, max(2, (w - len(line)) // 2), line, C["dim"])
         elif not self.rows:
-            block = len(LOGO) + 3 + 4                           # brain, label, the hints and the quote
+            block = len(LOGO) + 3 + 4 + (1 if self.name else 0)   # brain, label, hello, the hints and the quote
             y = self.logo(max(2, (h - 2 - block) // 2), "brain")
+            if self.name:                                  # a hello, if t welcome learnt their name
+                hi = f"hi {self.name.lower()}."; put(y, max(2, (w - len(hi)) // 2), hi, C["pink"]); y += 1
             for line in ("empty. press a to add, or enjoy it.", "? for all the keys"):
                 put(y, max(2, (w - len(line)) // 2), line, C["dim"]); y += 1
             put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
@@ -981,7 +984,9 @@ class App:
                 if y - 2 >= 2: put(y - 2, max(2, (w - len(tx)) // 2), tx, attr)   # no room for the brain: just the time
         elif top >= 2: self.logo(top)
         mid = lambda t: max(2, (w - dw(t)) // 2)
-        if not nows: put(y, mid("nothing on. good."), "nothing on. good.", C["dim"])
+        if not nows:
+            idle = f"nothing on, {self.name.lower()}. good." if self.name else "nothing on. good."
+            put(y, mid(idle), idle, C["dim"])
         for n, i in enumerate(nows):
             line = "● " + i["text"]; x = mid(line)
             if n == self.fcur: put(y, x - 2, "▍", C["accent"])
@@ -1250,7 +1255,13 @@ class App:
             _cursor(0); return buf
         name = ask("what should I call you?", "type a name and press ⏎  ·  ⏎ to skip  ·  esc to leave")
         if name is None: return
-        if name.strip(): cfg["name"] = name.strip()
+        if name.strip(): cfg["name"] = self.name = name.strip()
+        save_config(cfg)
+        first = ask("what's one thing on your mind?", "e.g.  call mum ^fri @family   ·   ⏎ to skip  ·  esc to leave")
+        if first is None: return
+        added = None
+        if first.strip():                                  # their first to-do, so the board isn't empty
+            self.sync(); added = parse(first); self.snap(); self.items.append(added); self.commit()
         if demo_terminal or terminal_needs_setup():        # only in Terminal.app, and only if it's needed
             for yy in range(y, h): s.move(yy, 0); s.clrtoeol()
             page = [("one quick setting for Terminal", curses.A_BOLD), ("", 0),
@@ -1283,9 +1294,12 @@ class App:
         for yy in range(y, h): s.move(yy, 0); s.clrtoeol()
         hello = f"nice to meet you, {cfg['name']}." if cfg.get("name") else "all set."
         s.addnstr(y, mid(hello), hello, w - 3, curses.A_BOLD)
-        if cfg.get("terminal_setup"):
-            note = "quit Terminal (⌘Q) and reopen it for ⌥ ↑ ⌥ ↓ to work."
-            s.addnstr(y + 1, mid(note), note, w - 3, C["dim"])
+        if added:                                          # how their first to-do was read: the shortcuts, by example
+            parts = [("added  ", "dim"), (added["text"], "")] + [(f"   {t}", kd) for t, kd in preview(first)]
+            line = "".join(t for t, _ in parts); x = mid(line)
+            for t, kd in parts:
+                s.addnstr(y + 1, x, t, max(0, w - x - 1), self.kattr(kd, t.strip())); x += dw(t)
+
         tips = [("a", "add a to-do"), ("⏎", "done"), ("→", "work on it"), ("?", "all the keys")]
         line = "    ".join(f"{k}  {d}" for k, d in tips); x = mid(line)
         for k, d in tips:
@@ -1382,10 +1396,14 @@ class App:
                     for keys, what in rows:
                         put(y, x, keys); put(y, x + kw, what, C["dim"]); y += 1
                     y += 1
-            aw = max(len(l) for l in LOGO); lx = w - aw - 3          # the brain against the right edge
-            end = page[-1][2] + dict((id(c), cw) for c, (_, cw) in zip(cols, widths))[id(page[-1][0])] - 4
-            if last and lx >= end + 2 and h > len(LOGO) + 6:
-                for k, line in enumerate(LOGO): put(3 + k, lx, line, C["pink"])
+            if last:                                       # the brain signs off, centred under the keys
+                bottom = max(3 + sum(len(rows) + 2 for _, rows in groups) for groups, _, _ in page)
+                aw = max(len(l) for l in LOGO)
+                if bottom + len(LOGO) + 2 < h - 1:
+                    lx = max(2, (w - aw) // 2)
+                    for k, line in enumerate(LOGO): put(bottom + k, lx, line, C["pink"])
+                    end = "that's everything"
+                    put(bottom + len(LOGO) + 1, max(2, (w - len(end)) // 2), end, C["dim"] | ITALIC)
             more = "↓ more  ·  " if not last else ""
             back = "↑ back  ·  " if n else ""
             s.addnstr(h - 1, 3, f"{more}{back}esc close", max(0, w - 4), C["dim"])
