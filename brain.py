@@ -1223,7 +1223,7 @@ class App:
         # 2. what brain is, typed out
         y = top + len(LOGO) + 4
         lines = [("a calm to-do list for your terminal.", 0),
-                 ("it sorts itself by what's due. plan in the calendar, then focus with a timer.", C["dim"])]
+                 ("schedule, prioritise, visualise and focus on what matters.", C["dim"])]
         for k, (line, attr) in enumerate(lines):
             for n in range(1, len(line) + 1):
                 if skip: n = len(line)
