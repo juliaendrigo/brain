@@ -351,7 +351,7 @@ KEYS = [                                                  # (group, [(keys, what
                ("esc", "back a page"), ("q", "quit")]),
     ("in focus", [("↑ ↓", "pick one (the pink bar)"), ("⏎  ←  b  e", "done / back to the pile / blocked / edit it"),
                   ("⌥↑ ⌥↓", "change the order"), ("s", "start / pause the timer in the brain"),
-                  ("0", "reset the timer"), ("25  (any minutes)", "count down from that many minutes")]),
+                  ("0", "reset the timer"), ("25 then s", "type minutes, then s: count down from them")]),
     ("in the calendar", [("← → ↑ ↓", "a day / a week"), ("⌥ + arrows", "move the to-do a day / a week"),
                          ("Tab", "pick which to-do"), ("[ ]", "month"), (".", "today"), ("a", "add on that day")]),
     ("in the last 7 days", [("← →", "older / newer")]),
@@ -539,7 +539,7 @@ class App:
         self.cpick = 0                                     # which of the calendar day's to-dos is picked
         self.fcur = 0                                      # which working to-do is picked in focus
         self.sw_on, self.sw_start, self.sw_acc = False, 0.0, 0.0   # focus stopwatch (s), kept while t is open
-        self.sw_total, self.sw_digits, self.sw_typed, self.sw_rang = None, "", 0.0, False   # a countdown (typed minutes)
+        self.sw_total, self.sw_entry, self.sw_rang = None, "", False   # a countdown: minutes typed, then s starts it
         self.from_goal = None                              # set while looking at one goal's to-dos (← goes back)
         try:                                               # last time's undo history, if nothing changed since
             with open(HISTORY) as f: hist = json.load(f)
@@ -892,7 +892,11 @@ class App:
         y = min(h // 2 - 3, max(2, h - 2 - body))          # the first to-do just above the middle line
         top = y - len(LOGO) - 2                            # the brain right above it
         t = self.watch()
-        if t is not None:                                  # the stopwatch, inside the brain
+        if self.sw_entry:                                  # minutes being typed: shown, grey, until s starts them
+            tx = clock(int(self.sw_entry) * 60); attr = C["dim"] | curses.A_BOLD
+            if top < 2 or self.logo(top, art=logo_with(tx, base=BRAIN_FRAMES[0], nudge=1), word=tx, word_attr=attr) == top:
+                if y - 2 >= 2: put(y - 2, max(2, (w - len(tx)) // 2), tx, attr)
+        elif t is not None:                                # the timer, inside the brain
             done = False
             if self.sw_total:                              # a countdown: show what's left, stop at zero
                 if t >= self.sw_total:
@@ -917,7 +921,9 @@ class App:
             hn = hint(i, "now")
             if hn: self.put_hint(put, y + 1, mid(hn), hn, C["dim"])
             y += 3
-        put(h - 1, 2, self.msg or "↑↓ pick  ⏎ done  ← back  ⌥↑↓ order  s timer  25 countdown  esc back", C["accent"] if self.msg else C["dim"])
+        foot = ("s start the countdown  ⌫ fix  esc cancel" if self.sw_entry
+                else "↑↓ pick  ⏎ done  ← back  ⌥↑↓ order  s timer  type minutes for a countdown  esc back")
+        put(h - 1, 2, self.msg or foot, C["accent"] if self.msg else C["dim"])
         s.refresh()
 
     def draw_cal(self, put, h, w):
@@ -1176,6 +1182,7 @@ class App:
             if k == "\x1b":                                # esc steps back a page
                 if self.gview: self.gview = False
                 elif self.wk is not None: self.wk = None
+                elif self.focus and self.sw_entry: self.sw_entry = ""   # cancel the minutes being typed
                 elif self.focus: self.focus = False
                 elif self.cal: self.cal = False
                 elif self.from_goal: self.back_to_goals()
@@ -1273,26 +1280,28 @@ class App:
         self.commit(); self.find(it["id"])
 
     def watch(self):
-        """Seconds on the stopwatch, or None if it hasn't been started."""
+        """Seconds on the timer, or None if it hasn't been started (or minutes are being typed)."""
         if not getattr(self, "sw_on", False) and not getattr(self, "sw_acc", 0): return None
         return self.sw_acc + (time.time() - self.sw_start if self.sw_on else 0)
 
     def focus_keys(self, k):
         """Like the board: every key acts on the selected to-do (the one with the pink bar)."""
+        if isinstance(k, str) and k.isdigit():             # typing minutes for a countdown (0 alone: reset)
+            if k == "0" and not self.sw_entry:
+                self.sw_on, self.sw_acc, self.sw_total = False, 0.0, None; return
+            if len(self.sw_entry) < 3: self.sw_entry += k
+            return
+        if self.sw_entry:                                  # while typing: s starts it, ⌫ fixes it, esc cancels
+            if k == "s":
+                self.sw_total, self.sw_acc, self.sw_start, self.sw_on, self.sw_rang = int(self.sw_entry) * 60, 0.0, time.time(), True, False
+                self.sw_entry = ""; return
+            if k in ("\x7f", "\b", curses.KEY_BACKSPACE): self.sw_entry = self.sw_entry[:-1]; return
+            if k == "\x1b": self.sw_entry = ""; return
         if k == "s":                                       # the timer in the brain: start / pause / carry on
             if self.sw_total and self.sw_acc >= self.sw_total and not self.sw_on:   # a finished countdown: again
                 self.sw_acc, self.sw_rang = 0.0, False
             if self.sw_on: self.sw_acc += time.time() - self.sw_start; self.sw_on = False
             else: self.sw_start, self.sw_on = time.time(), True
-            return
-        if isinstance(k, str) and k.isdigit():             # minutes typed: count down from them (0 alone: reset)
-            now = time.time()
-            quick = self.sw_digits and now - self.sw_typed < 1.5 and len(self.sw_digits) < 3
-            if k == "0" and not quick:
-                self.sw_on, self.sw_acc, self.sw_total, self.sw_digits = False, 0.0, None, ""; return
-            self.sw_digits = self.sw_digits + k if quick else k; self.sw_typed = now
-            if int(self.sw_digits):
-                self.sw_total, self.sw_acc, self.sw_start, self.sw_on, self.sw_rang = int(self.sw_digits) * 60, 0.0, now, True, False
             return
         nows = self.focus_list()
         it = nows[self.fcur] if nows and self.fcur < len(nows) else None
