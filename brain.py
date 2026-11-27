@@ -1358,77 +1358,62 @@ class App:
         return top + len(LOGO) + (3 if label else 1)
 
     def help(self):
-        """The keys, grouped by what you're doing: columns side by side, more pages if they don't fit."""
+        """The keys: the brain and "keys" on top, the groups in two balanced columns underneath.
+        It scrolls (arrows, trackpad, PgUp PgDn) when it doesn't fit; t f c w go to that view."""
         self.fit(); s, C = self.scr, self.C; h, w = s.getmaxyx()
         s.timeout(400)                                     # short waits, so a resize is noticed
         if w < MIN_W or h < MIN_H:
             self.too_small(); k = self.key()
             while k is None and not self.fit(): k = self.key()
             return self.help() if k in (None, curses.KEY_RESIZE) else None
-        def put(y, x, t, a=0):
-            if 0 <= y < h - 1 and x < w - 1: s.addnstr(y, x, t, w - x - 1, a)
-        cols, col, used = [], [], 0
         note = " (run t setup first)" if terminal_needs_setup() else ""
         keys = [(g, [(k, d + note if "⌥" in k else d) for k, d in rows]) for g, rows in KEYS]
-        def pack(cap):                                     # groups top to bottom, a new column past `cap` rows
-            cols, col, used = [], [], 0
-            for name, rows in keys:
-                need = len(rows) + 2
-                if col and used + need > cap: cols.append(col); col, used = [], 0
-                col.append((name, rows)); used += need
-            return cols + [col]
-        def measure(cols):                                 # each column as wide as its own keys and words
+        def block(groups):                                 # one column: (text, attr) pieces per line
+            kw = max(len(k) for _, rows in groups for k, _ in rows) + 3
             out = []
-            for groups in cols:
-                kw = max(len(k) for _, rows in groups for k, _ in rows) + 3
-                out.append((kw, kw + max(len(d) for _, rows in groups for _, d in rows) + 4))
-            return out
-        room, total = h - 5, sum(len(rows) + 2 for _, rows in keys)
-        cap = room                                         # balance: the shortest columns that still fit across
-        for n in range(2, len(keys) + 1):
-            c = max(max(len(rows) + 2 for _, rows in keys), -(-total // n))
-            trial = pack(c)
-            if c <= room and 5 + sum(cw for _, cw in measure(trial)) - 4 <= w - 2: cap = min(cap, c)
-        cols = pack(cap); widths = measure(cols)
-        pages, page, x = [], [], 5
-        for c, (kw, cw) in zip(cols, widths):
-            if page and x + cw - 4 > w - 2: pages.append(page); page, x = [], 5
-            page.append((c, kw, x)); x += cw
-        pages.append(page)
-        n = 0
-        while True:                                        # scrolling (arrow keys) only moves between pages
-            page, last = pages[n], n == len(pages) - 1
+            for name, rows in groups:
+                out.append([(name, C["pink"] | curses.A_BOLD)])
+                out += [[(f"{k:<{kw}}", 0), (d, C["dim"])] for k, d in rows]
+                out.append([])
+            return out, kw + max(len(d) for _, rows in groups for _, d in rows)
+        sizes = [len(rows) + 2 for _, rows in keys]        # split the groups where the two halves are most even
+        cut = min(range(1, len(keys)), key=lambda n: abs(sum(sizes[:n]) - sum(sizes[n:])))
+        (left, lw), (right, rw) = block(keys[:cut]), block(keys[cut:])
+        gap = 6
+        if lw + gap + rw <= w - 6:                         # two columns, centred
+            x0 = max(2, (w - (lw + gap + rw)) // 2)
+            body = [[(x0, left[n] if n < len(left) else []), (x0 + lw + gap, right[n] if n < len(right) else [])]
+                    for n in range(max(len(left), len(right)))]
+        else:                                              # narrow: one column
+            one, ow = block(keys); x0 = max(2, (w - ow) // 2)
+            body = [[(x0, line)] for line in one]
+        aw = max(len(l) for l in LOGO)
+        doc = [[]] + [[((w - aw) // 2, [(line, C["pink"])])] for line in LOGO]
+        doc += [[], [((w - 4) // 2, [("keys", C["pink"] | curses.A_BOLD)])], []] + body
+        view, top = h - 2, 0
+        while True:
             s.erase()
-            put(1, 3, "▍keys", C["accent"] | curses.A_BOLD)
-            if len(pages) > 1: put(1, 11, f"{n + 1}/{len(pages)}", C["dim"])
-            for groups, kw, x in page:
-                y = 3
-                for name, rows in groups:
-                    put(y, x, name, C["pink"] | curses.A_BOLD); y += 1
-                    for keys, what in rows:
-                        put(y, x, keys); put(y, x + kw, what, C["dim"]); y += 1
-                    y += 1
-            if last:                                       # the brain signs off, centred under the keys
-                bottom = max(3 + sum(len(rows) + 2 for _, rows in groups) for groups, _, _ in page)
-                aw = max(len(l) for l in LOGO)
-                if bottom + len(LOGO) + 2 < h - 1:
-                    lx = max(2, (w - aw) // 2)
-                    for k, line in enumerate(LOGO): put(bottom + k, lx, line, C["pink"])
-                    end = "that's everything"
-                    put(bottom + len(LOGO) + 1, max(2, (w - len(end)) // 2), end, C["dim"] | ITALIC)
-            more = "↓ more  ·  " if not last else ""
-            back = "↑ back  ·  " if n else ""
-            s.addnstr(h - 1, 3, f"{more}{back}esc close", max(0, w - 4), C["dim"])
-            s.refresh()
+            for y, line in enumerate(doc[top:top + view]):
+                for x, pieces in line:
+                    for text, attr in pieces:
+                        if x < w - 1: s.addnstr(y, x, text, w - x - 1, attr)
+                        x += len(text)
+            more, back = top + view < len(doc), top > 0
+            foot = "  ·  ".join(t for t, on in (("↓ more", more), ("↑ back", back), ("esc close", True)) if on)
+            s.addnstr(h - 1, max(2, (w - len(foot)) // 2), foot, w - 3, C["dim"]); s.refresh()
             k = self.key()
             while k is None and not self.fit(): k = self.key()   # wait for a key, or for the window to change
-            if k is None: return self.help()               # resized: lay the pages out again
+            if k is None or k == curses.KEY_RESIZE: self.fit(); return self.help()   # resized: lay it out again
             if k == "q": return "q"
             if k in ("\x1b", "?"): return
             if k in ("t", "f", "c", "w") or (k == "g" and GOALS_ON): return k   # a view key: go there
-            if k in (curses.KEY_DOWN, curses.KEY_RIGHT, curses.KEY_NPAGE, " ", "j", "l"): n = min(len(pages) - 1, n + 1)
-            elif k in (curses.KEY_UP, curses.KEY_LEFT, curses.KEY_PPAGE, "k", "h"): n = max(0, n - 1)
-            elif k == curses.KEY_RESIZE: self.fit(); return self.help()
+            last = max(0, len(doc) - view)
+            if k in (curses.KEY_DOWN, "j"): top = min(last, top + 1)
+            elif k in (curses.KEY_UP, "k"): top = max(0, top - 1)
+            elif k in (curses.KEY_NPAGE, " "): top = min(last, top + view - 2)
+            elif k == curses.KEY_PPAGE: top = max(0, top - view + 2)
+            elif k == curses.KEY_HOME: top = 0
+            elif k == curses.KEY_END: top = last
 
     def run(self):
         self.refresh(); self.move(0)                       # opening t changes nothing on disk
