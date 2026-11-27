@@ -76,6 +76,22 @@ def brain_frame(f):
 
 BRAIN_FRAMES = [brain_frame(f) for f in range(10)]       # a 10-second loop
 
+_BLEND = {}
+def blend_frame(a, b, part):
+    """Part of the way (part of 3) from frame a to frame b: a third of the changing characters at a time,
+    the same three in the same order each loop, so the dots drift rather than jump."""
+    if part >= 3: return BRAIN_FRAMES[b]
+    if (a, b) not in _BLEND:
+        W = max(len(l) for l in LOGO)
+        A = [l.ljust(W, "\u2800") for l in BRAIN_FRAMES[a]]; B = [l.ljust(W, "\u2800") for l in BRAIN_FRAMES[b]]
+        diff = [(r, c) for r in range(len(A)) for c in range(W) if A[r][c] != B[r][c]]
+        random.Random(a * 10 + b).shuffle(diff)
+        _BLEND[(a, b)] = (A, B, diff)
+    A, B, diff = _BLEND[(a, b)]
+    cells = [list(row) for row in A]
+    for r, c in diff[:len(diff) * part // 3]: cells[r][c] = B[r][c]
+    return ["".join(row).rstrip("\u2800") for row in cells]
+
 def logo_with(text, row=3, base=None, nudge=0):
     """The brain with `text` in its middle row, in a soft oval clearing: dots near the text go, and at the
     oval's edge only some do, so the clearing has a fuzzy border rather than a box. The fuzz is fixed per
@@ -908,7 +924,9 @@ class App:
                 tx = clock(self.sw_total - t)
             else: tx = clock(t)
             attr = (C["blocked"] if done else C["now"] if self.sw_on else C["dim"]) | curses.A_BOLD
-            frame = BRAIN_FRAMES[int(t) % 10]              # a new frame each second (frozen while paused)
+            sec, frac = int(t), t - int(t)                 # each second's new frame blends in over ~0.3s
+            frame = blend_frame((sec - 1) % 10, sec % 10, min(3, int(frac / 0.1) + 1)) if self.sw_on and sec \
+                    else BRAIN_FRAMES[sec % 10]
             if top < 2 or self.logo(top, art=logo_with(tx, base=frame, nudge=1), word=tx, word_attr=attr) == top:
                 if y - 2 >= 2: put(y - 2, max(2, (w - len(tx)) // 2), tx, attr)   # no room for the brain: just the time
         elif top >= 2: self.logo(top)
@@ -1288,7 +1306,7 @@ class App:
         self.refresh(); self.move(0)                       # opening t changes nothing on disk
         while True:
             self.draw(); self.msg = ""
-            self.scr.timeout(1000 if self.focus else -1)  # focus: redraw every second for the timer
+            self.scr.timeout((100 if self.sw_on else 1000) if self.focus else -1)   # focus: keep the timer moving
             k = self.key()
             if k is None: continue
             self.sync()                                    # someone else changed the list? use theirs first
