@@ -502,6 +502,31 @@ def print_board(items):
 
 
 # ── TUI ───────────────────────────────────────────────────────────────
+class Canvas:
+    """The screen, painted in gruvbox's own background, with plain text in its text colour.
+    (curses' own bkgd() would do this, but macOS's old ncurses mixes it into every colour, turning
+    everything sepia; so we paint the page ourselves and only colour text that has no colour of its own.)"""
+    def __init__(self, scr, text): self.s, self.text = scr, text
+    def __getattr__(self, name): return getattr(self.s, name)
+    def _a(self, a): return a if a & curses.A_COLOR else a | self.text
+    def addnstr(self, y, x, t, n, a=0): self.s.addnstr(y, x, t, n, self._a(a))
+    def addstr(self, *args):
+        if len(args) >= 3: y, x, t, *a = args; self.s.addstr(y, x, t, self._a(a[0] if a else 0))
+        else: t, *a = args; self.s.addstr(t, self._a(a[0] if a else 0))
+    def fill(self, y, x):
+        h, w = self.s.getmaxyx()
+        n = w - x - (1 if y == h - 1 else 0)               # the very last cell can't be written to directly
+        if n > 0: self.s.addnstr(y, x, " " * n, n, self.text)
+        if y == h - 1:
+            try: self.s.insch(y, w - 1, " ", self.text)
+            except curses.error: pass
+    def erase(self):
+        self.s.erase()
+        for y in range(self.s.getmaxyx()[0]): self.fill(y, 0)
+        self.s.move(0, 0)
+    def clrtoeol(self):
+        y, x = self.s.getyx(); self.fill(y, x); self.s.move(y, x)
+
 class App:
     def __init__(self, scr):
         self.scr, self.items, self.mtime = scr, load(), mtime()
@@ -540,7 +565,8 @@ class App:
             # tags: gruvbox's faded colours, a step quieter than the ones above and never the same as one
             tints = [66, 72, 106, 172, 132, 166, 109] if curses.COLORS >= 256 else [dim]
             for n, c in enumerate(tints, 8): curses.init_pair(n, c, bg)
-            curses.init_pair(30, fg, bg); self.scr.bkgd(" ", curses.color_pair(30))   # the page itself
+            curses.init_pair(30, fg, bg)
+            if bg != -1: self.scr = Canvas(scr, curses.color_pair(30))   # paint gruvbox's page ourselves
             self.tints = [curses.color_pair(n) for n in range(8, 8 + len(tints))]
             self.C = {"accent": curses.color_pair(1), "now": curses.color_pair(2),
                       "blocked": curses.color_pair(3), "done": curses.color_pair(4),
