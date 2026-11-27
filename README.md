@@ -1,3 +1,5 @@
+<p align="center"><img src=".github/banner.svg" alt="brain: a calm to-do list for your terminal" width="100%"></p>
+
 # brain
 
 A calm to-do list for your terminal.
