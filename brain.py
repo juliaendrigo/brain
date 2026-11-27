@@ -834,18 +834,15 @@ class App:
         nows = self.focus_list()
         self.fcur = max(0, min(getattr(self, "fcur", 0), len(nows) - 1))
         body = max(1, len(nows)) * 3 - 1                  # rows the to-dos take
-        need = len(LOGO) + 2 + body
-        top = max(2, (h - 2 - need) // 2)                   # centred between header and footer
+        y = min(h // 2, max(2, h - 2 - body))              # the first to-do sits on the middle line
+        top = y - len(LOGO) - 2                            # the brain right above it
         t = self.watch()
         if t is not None:                                  # the stopwatch, inside the brain
             tx = clock(t); attr = (C["now"] if self.sw_on else C["dim"]) | curses.A_BOLD
             frame = BRAIN_FRAMES[int(t) % 10]              # a new frame each second (frozen while paused)
-            drawn = self.logo(top, art=logo_with(tx, base=frame, nudge=1), word=tx, word_attr=attr) if h - 3 >= need + 2 else top
-            if drawn == top:                               # no room for the brain: just the time
-                put(top, max(2, (w - len(tx)) // 2), tx, attr); y = top + 2
-            else: y = drawn + 1
-        else:
-            y = self.logo(top) + 1 if h - 3 >= need + 2 else max(2, (h - body) // 2)
+            if top < 2 or self.logo(top, art=logo_with(tx, base=frame, nudge=1), word=tx, word_attr=attr) == top:
+                if y - 2 >= 2: put(y - 2, max(2, (w - len(tx)) // 2), tx, attr)   # no room for the brain: just the time
+        elif top >= 2: self.logo(top)
         mid = lambda t: max(2, (w - dw(t)) // 2)
         if not nows: put(y, mid("nothing on. good."), "nothing on. good.", C["dim"])
         for n, i in enumerate(nows):
