@@ -1001,7 +1001,7 @@ class App:
         title = f"{calendar.month_name[d.month].lower()} {d.year}"
         weeks = len(calendar.Calendar().monthdatescalendar(d.year, d.month))
         block = 3 + weeks + 2 + min(6, max(1, len(self.day_todos(d))))   # title, days, weeks, the day's list
-        y = max(2, (h - 2 - block) // 2)                    # sits in the middle of the page, not up at the top
+        y = max(2, min(h // 4, h - 2 - block))             # starts a quarter of the way down the page
         put(y, left + (gw - len(title)) // 2, title, C["pink"] | curses.A_BOLD); y += 2
         for n, wd in enumerate(["mo", "tu", "we", "th", "fr", "sa", "su"]):
             put(y, left + n * cw + 1, wd, C["dim"])
