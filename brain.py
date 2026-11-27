@@ -1369,15 +1369,26 @@ class App:
         cols, col, used = [], [], 0
         note = " (run t setup first)" if terminal_needs_setup() else ""
         keys = [(g, [(k, d + note if "⌥" in k else d) for k, d in rows]) for g, rows in KEYS]
-        for name, rows in keys:                            # pack groups top to bottom, then the next column
-            need = len(rows) + 2
-            if col and used + need > h - 5: cols.append(col); col, used = [], 0
-            col.append((name, rows)); used += need
-        cols.append(col)
-        widths = []                                        # each column as wide as its own keys and words
-        for groups in cols:
-            kw = max(len(k) for _, rows in groups for k, _ in rows) + 3
-            widths.append((kw, kw + max(len(d) for _, rows in groups for _, d in rows) + 4))
+        def pack(cap):                                     # groups top to bottom, a new column past `cap` rows
+            cols, col, used = [], [], 0
+            for name, rows in keys:
+                need = len(rows) + 2
+                if col and used + need > cap: cols.append(col); col, used = [], 0
+                col.append((name, rows)); used += need
+            return cols + [col]
+        def measure(cols):                                 # each column as wide as its own keys and words
+            out = []
+            for groups in cols:
+                kw = max(len(k) for _, rows in groups for k, _ in rows) + 3
+                out.append((kw, kw + max(len(d) for _, rows in groups for _, d in rows) + 4))
+            return out
+        room, total = h - 5, sum(len(rows) + 2 for _, rows in keys)
+        cap = room                                         # balance: the shortest columns that still fit across
+        for n in range(2, len(keys) + 1):
+            c = max(max(len(rows) + 2 for _, rows in keys), -(-total // n))
+            trial = pack(c)
+            if c <= room and 5 + sum(cw for _, cw in measure(trial)) - 4 <= w - 2: cap = min(cap, c)
+        cols = pack(cap); widths = measure(cols)
         pages, page, x = [], [], 5
         for c, (kw, cw) in zip(cols, widths):
             if page and x + cw - 4 > w - 2: pages.append(page); page, x = [], 5
