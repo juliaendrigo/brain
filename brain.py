@@ -1149,7 +1149,8 @@ class App:
                 if skip: n = len(line)
                 s.addnstr(y + k, mid(line), line[:n], w - 3, attr); s.refresh()
                 if skip: break
-                if wait(0.012) is not None: skip = True
+                if wait(0.035) is not None: skip = True        # a relaxed typing pace
+            if not skip and wait(0.35) is not None: skip = True   # a breath between lines
         s.addnstr(h - 2, mid("press any key"), "press any key", w - 3, C["dim"]); s.refresh()
         if wait(600) == "\x1b": return
         # 3. a couple of questions
