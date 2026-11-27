@@ -606,10 +606,11 @@ class App:
                     self.put_hint(put, y, w - len(hn) - 2, hn, C["blocked"] if late else C["dim"])
             y += 1
         if not self.rows:
-            block = len(LOGO) + 3 + 3                           # brain, label, two lines of text
+            block = len(LOGO) + 3 + 4                           # brain, label, the hints and the quote
             y = self.logo(max(2, (h - 2 - block) // 2), "brain")
-            for line in ("empty. press a to add, or enjoy it.", self.quote):
-                put(y, max(2, (w - len(line)) // 2), line, C["dim"] | (ITALIC if line == self.quote else 0)); y += 2
+            for line in ("empty. press a to add, or enjoy it.", "? for all the keys"):
+                put(y, max(2, (w - len(line)) // 2), line, C["dim"]); y += 1
+            put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
         foot = self.msg or "a add  ⏎ done  → working  e edit  / find  w week  g goals  ? all keys"
         put(h - 1, 2, foot, C["now"] if self.msg else C["dim"])
         s.refresh()
