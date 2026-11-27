@@ -3,3 +3,5 @@ __pycache__/
 dist/
 .venv/
 .dev/
+.DS_Store
+uv.lock

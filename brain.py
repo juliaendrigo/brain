@@ -17,7 +17,7 @@ When adding (anywhere in the text):
   ^eom ^eoy ^eojul           end of this month / year / a named month
   *daily *weekly *monthly *yearly *mon *2w   repeats: ticking it off makes the next one
 """
-import calendar, collections, curses, json, os, random, re, shutil, signal, sys, time, unicodedata, uuid, zlib
+import calendar, collections, curses, json, os, random, re, shutil, signal, sys, tempfile, time, unicodedata, uuid, zlib
 from datetime import date, timedelta
 
 DB = os.path.expanduser("~/.local/share/brain/todos.json")
@@ -42,9 +42,6 @@ QUOTE = "Impatience with actions, patience with results."   # on the empty board
 LOGO = ['⠀⠀⠀⠀⠀⠀⠀⣀⣤⠤⠤⣒⡒⠤⡲⡖⠢⠤⡤⠤⡀', '⠀⠀⠀⢀⠔⡙⢍⡀⡀⠸⠀⢹⠉⢻⣖⣂⠰⠀⠓⡲⣝⡶⢄', '⠀⢀⠔⠑⢺⡿⢨⠀⠈⠒⠀⠈⢧⠀⡈⢱⡠⠈⠈⠀⠘⡄⠀⡇', '⠀⠀⢇⠚⠫⣴⣀⣀⡀⢆⠘⢀⠎⣏⠑⠤⢤⡦⠴⠉⢰⣍⡰⡇', '⠀⠀⠸⢶⡠⠬⠀⠊⠙⣹⠗⡺⠷⠦⢤⣮⣈⣉⡞⠀⡀⠯⡷⠃', '⠀⠀⠀⠀⠈⠉⠑⠢⠤⣧⠀⠁⡂⠀⠧⠤⠘⢁⢴⡪⠔⠉', '⠀⠀⠀⠀⠀⠀⠀⠀⠀⠈⠒⢮⣙⣁⣰⡠⠤⠚⠁']
 _pad = min(len(l) - len(l.lstrip("\u2800")) for l in LOGO)
 LOGO = [l[_pad:].rstrip("\u2800") for l in LOGO]
-# the same brain with its name in the middle (dots around the word thinned so it reads).
-# not shown anywhere yet: kept for later (also in logo-with-name.txt). draw it with self.logo(top, art=LOGO_WORD)
-LOGO_WORD = ["⠀⠀⠀⠀⠀⠀⣀⣤⠤⠤⣒⡒⠤⡲⡖⠢⠤⡤⠤⡀", "⠀⠀⢀⠔⡙⢍⡀⡀⠸⠀⢹⠉⢻⣖⣂⠰⠀⠓⡲⣝⡶⢄", "⢀⠔⠑⢺⡿⢨⠀⠈⠒⠀⠈⠃⠀⠈⠑⡠⠈⠈⠀⠘⡄⠀⡇", "⠀⢇⠚⠫⣴⣀⣀⡀⠀brain⠀⢤⡦⠴⠉⢰⣍⡰⡇", "⠀⠸⢶⡠⠬⠀⠊⠙⣠⠄⡠⠤⠤⢤⣤⣈⣉⡞⠀⡀⠯⡷⠃", "⠀⠀⠀⠈⠉⠑⠢⠤⣧⠀⠁⡂⠀⠧⠤⠘⢁⢴⡪⠔⠉", "⠀⠀⠀⠀⠀⠀⠀⠀⠈⠒⢮⣙⣁⣰⡠⠤⠚⠁"]
 BRAILLE_BITS = {(0, 0): 0x01, (0, 1): 0x02, (0, 2): 0x04, (1, 0): 0x08,      # (dot column, dot row) in a cell
                 (1, 1): 0x10, (1, 2): 0x20, (0, 3): 0x40, (1, 3): 0x80}
 
@@ -159,13 +156,22 @@ def backup():
             os.remove(os.path.join(BACKUPS, old))
     except OSError: pass
 
+def write_json(path, data, **fmt):
+    """Write JSON so it's never half-written: a temporary file of its own (so two windows saving at
+    once can't collide), then swapped in. The folder and files are private to you (umask in main)."""
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix="." + os.path.basename(path) + ".")
+    try:
+        with os.fdopen(fd, "w") as f: json.dump(data, f, ensure_ascii=False, **fmt)
+        os.replace(tmp, path)
+    except BaseException:
+        try: os.remove(tmp)
+        except OSError: pass
+        raise
+
 def save(items):
-    os.makedirs(os.path.dirname(DB), exist_ok=True)
     backup()
-    tmp = DB + ".tmp"
-    with open(tmp, "w") as f:
-        json.dump(items, f, indent=1, ensure_ascii=False)
-    os.replace(tmp, DB)
+    write_json(DB, items, indent=1)
 
 
 def load_goals():
@@ -177,10 +183,7 @@ def load_goals():
     return goals if isinstance(goals, list) else None
 
 def save_goals(goals):
-    os.makedirs(os.path.dirname(GOALS), exist_ok=True)
-    with open(GOALS + ".tmp", "w") as f:
-        json.dump(goals, f, indent=1, ensure_ascii=False)
-    os.replace(GOALS + ".tmp", GOALS)
+    write_json(GOALS, goals, indent=1)
 
 def parse_goal(text):
     """'walk the camino @camino' → name and tag (no tag: the first word becomes it)."""
@@ -318,6 +321,12 @@ def preview(text):
     out += [(f"{w}?", "late") for w in unread(text)]      # ^wedding, ^31/11: say so instead of quietly keeping it
     return out
 
+def bar(text, w):
+    """A bottom bar that fits the window: hints drop from just before the last one ('? keys'), which stays."""
+    parts = text.split("  ")
+    while len("  ".join(parts)) > w - 3 and len(parts) > 2: del parts[-2]
+    return "  ".join(parts)
+
 def dw(text):
     """How many columns text takes on screen: wide characters (emoji, CJK) take two."""
     return sum(0 if unicodedata.combining(c) else 2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
@@ -366,65 +375,6 @@ KEYS = [                                                  # (group, [(keys, what
     ('in calendar', [('← → ↑ ↓', 'a day / a week'), ('⌥ + arrows', 'move the to-do'), ('Tab', 'pick a to-do'), ('[ ]', 'month'), ('.', 'today'), ('a', 'add on that day')]),
 ]
 if GOALS_ON: KEYS[4][1].insert(4, ("g", "goals"))
-
-def terminal_needs_setup():
-    """True in Apple's Terminal when its default profile doesn't send ⌥↑ ⌥↓ yet (t setup fixes that)."""
-    if os.environ.get("TERM_PROGRAM") != "Apple_Terminal": return False
-    prefs, name = terminal_prefs()
-    keys = (prefs or {}).get("Window Settings", {}).get(name, {}).get("keyMapBoundKeys", {})
-    return not ("~F700" in keys and "~F701" in keys)
-
-def terminal_prefs():
-    import plistlib, subprocess
-    try:                                                  # binary, because Terminal's settings hold control characters
-        xml = subprocess.run(["defaults", "export", "com.apple.Terminal", "-"], capture_output=True, check=True).stdout
-        raw = subprocess.run(["plutil", "-convert", "binary1", "-o", "-", "-"], input=xml, capture_output=True, check=True).stdout
-        prefs = plistlib.loads(raw)
-        return prefs, prefs.get("Default Window Settings", "Basic")
-    except (OSError, ValueError, subprocess.CalledProcessError, plistlib.InvalidFileException):
-        return None, None
-
-def terminal_started_at():
-    """When Terminal.app was last started (seconds since 1970), or None if it can't be told."""
-    import subprocess
-    try:
-        pid = subprocess.run(["pgrep", "-x", "Terminal"], capture_output=True, text=True).stdout.split()[0]
-        started = subprocess.run(["ps", "-o", "lstart=", "-p", pid], capture_output=True, text=True).stdout.strip()
-        return time.mktime(time.strptime(started, "%a %b %d %H:%M:%S %Y"))
-    except (OSError, IndexError, ValueError):
-        return None
-
-def load_config():
-    try:
-        with open(CONFIG) as f: return json.load(f)
-    except (FileNotFoundError, json.JSONDecodeError): return {}
-
-def save_config(cfg):
-    os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
-    with open(CONFIG, "w") as f: json.dump(cfg, f, indent=1, ensure_ascii=False)
-
-def restart_still_needed():
-    """Terminal's keys were set up, but Terminal hasn't been restarted since (so they don't work yet)."""
-    since = load_config().get("terminal_restart_since")
-    if not since or os.environ.get("TERM_PROGRAM") != "Apple_Terminal": return False
-    started = terminal_started_at()
-    if started and started > since:                       # restarted: all done
-        cfg = load_config(); cfg.pop("terminal_restart_since", None); save_config(cfg); return False
-    return True
-
-def setup_terminal(quiet=False):
-    """t setup: make ⌥↑ ⌥↓ send their own codes in Terminal.app's default profile (⌥← ⌥→ already work)."""
-    import plistlib, subprocess
-    if sys.platform != "darwin": print("\n  t setup is only for Terminal.app on a Mac. Other terminals need nothing.\n"); return
-    prefs, name = terminal_prefs()
-    if prefs is None: print("\n  couldn't read Terminal's settings. nothing was changed.\n"); return
-    profile = prefs.setdefault("Window Settings", {}).setdefault(name, {})
-    keys = profile.setdefault("keyMapBoundKeys", {})
-    keys["~F700"], keys["~F701"] = "\x1b[1;3A", "\x1b[1;3B"          # option + up / down
-    subprocess.run(["defaults", "import", "com.apple.Terminal", "-"], input=plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY), check=True)
-    if quiet: return
-    print(f"\n  done: ⌥↑ ⌥↓ now move to-dos (Terminal profile “{name}”).")
-    print("  quit Terminal (⌘Q) and open it again for it to take effect.\n")
 
 def kids(items, it):
     return [i for i in items if i.get("parent") == it["id"]]
@@ -526,6 +476,66 @@ def week_lines(items, back=0, goals=()):
         if old and age(old) >= 14:
             L += [[], [("longest waiting: ", "dim"), (old["text"], ""), (f"  {int(age(old))} days", "dim")]]
     return L
+
+
+# ── settings, and Terminal.app's ⌥ keys ─────────────────────────────
+def terminal_needs_setup():
+    """True in Apple's Terminal when its default profile doesn't send ⌥↑ ⌥↓ yet (t setup fixes that)."""
+    if os.environ.get("TERM_PROGRAM") != "Apple_Terminal": return False
+    prefs, name = terminal_prefs()
+    keys = (prefs or {}).get("Window Settings", {}).get(name, {}).get("keyMapBoundKeys", {})
+    return not ("~F700" in keys and "~F701" in keys)
+
+def terminal_prefs():
+    import plistlib, subprocess
+    try:                                                  # binary, because Terminal's settings hold control characters
+        xml = subprocess.run(["defaults", "export", "com.apple.Terminal", "-"], capture_output=True, check=True).stdout
+        raw = subprocess.run(["plutil", "-convert", "binary1", "-o", "-", "-"], input=xml, capture_output=True, check=True).stdout
+        prefs = plistlib.loads(raw)
+        return prefs, prefs.get("Default Window Settings", "Basic")
+    except (OSError, ValueError, subprocess.CalledProcessError, plistlib.InvalidFileException):
+        return None, None
+
+def terminal_started_at():
+    """When Terminal.app was last started (seconds since 1970), or None if it can't be told."""
+    import subprocess
+    try:
+        pid = subprocess.run(["pgrep", "-x", "Terminal"], capture_output=True, text=True).stdout.split()[0]
+        started = subprocess.run(["ps", "-o", "lstart=", "-p", pid], capture_output=True, text=True).stdout.strip()
+        return time.mktime(time.strptime(started, "%a %b %d %H:%M:%S %Y"))
+    except (OSError, IndexError, ValueError):
+        return None
+
+def load_config():
+    try:
+        with open(CONFIG) as f: return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError): return {}
+
+def save_config(cfg):
+    write_json(CONFIG, cfg, indent=1)
+
+def restart_still_needed():
+    """Terminal's keys were set up, but Terminal hasn't been restarted since (so they don't work yet)."""
+    since = load_config().get("terminal_restart_since")
+    if not since or os.environ.get("TERM_PROGRAM") != "Apple_Terminal": return False
+    started = terminal_started_at()
+    if started and started > since:                       # restarted: all done
+        cfg = load_config(); cfg.pop("terminal_restart_since", None); save_config(cfg); return False
+    return True
+
+def setup_terminal(quiet=False):
+    """t setup: make ⌥↑ ⌥↓ send their own codes in Terminal.app's default profile (⌥← ⌥→ already work)."""
+    import plistlib, subprocess
+    if sys.platform != "darwin": print("\n  t setup is only for Terminal.app on a Mac. Other terminals need nothing.\n"); return
+    prefs, name = terminal_prefs()
+    if prefs is None: print("\n  couldn't read Terminal's settings. nothing was changed.\n"); return
+    profile = prefs.setdefault("Window Settings", {}).setdefault(name, {})
+    keys = profile.setdefault("keyMapBoundKeys", {})
+    keys["~F700"], keys["~F701"] = "\x1b[1;3A", "\x1b[1;3B"          # option + up / down
+    subprocess.run(["defaults", "import", "com.apple.Terminal", "-"], input=plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY), check=True)
+    if quiet: return
+    print(f"\n  done: ⌥↑ ⌥↓ now move to-dos (Terminal profile “{name}”).")
+    print("  quit Terminal (⌘Q) and open it again for it to take effect.\n")
 
 
 # ── plain output ──────────────────────────────────────────────────────
@@ -630,9 +640,7 @@ class App:
         """Save the list (and the undo history), then rebuild the rows."""
         save(self.items); self.mtime = mtime(); self.refresh()
         if GOALS_ON and self.goals_ok: save_goals(self.goals)
-        with open(HISTORY + ".tmp", "w") as f:
-            json.dump({"now": json.dumps([self.items, self.goals]), "undo": self.undo, "redo": self.redo}, f)
-        os.replace(HISTORY + ".tmp", HISTORY)
+        write_json(HISTORY, {"now": json.dumps([self.items, self.goals]), "undo": self.undo, "redo": self.redo})
 
     def sync(self):
         """If the list changed on disk (t from the shell, another window), take that version first,
@@ -934,7 +942,7 @@ class App:
             put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
         foot = self.msg or ("← goals  a add to it  ⏎ done  → working  e edit  ? all keys" if self.from_goal
                             else "a add  ⏎ done  → working  e edit  / find  f focus  c cal  w week" + ("  g goals" if GOALS_ON else "") + "  ? keys")
-        put(h - 1, 2, foot, C["accent"] if self.msg else C["dim"])
+        put(h - 1, 2, foot if self.msg else bar(foot, w), C["accent"] if self.msg else C["dim"])
         s.refresh()
 
     def focus_list(self):
@@ -987,7 +995,7 @@ class App:
             y += 3
         foot = ("s start the countdown  ⌫ fix  esc cancel" if self.sw_entry
                 else "⏎ done  ⌥↑↓ order  s timer  mins+s countdown  t home  c cal  w week  ? keys")
-        put(h - 1, 2, self.msg or foot, C["accent"] if self.msg else C["dim"])
+        put(h - 1, 2, self.msg or bar(foot, w), C["accent"] if self.msg else C["dim"])
         s.refresh()
 
     def draw_cal(self, put, h, w):
@@ -1033,7 +1041,7 @@ class App:
             put(y, left, "·", C["next"])
             put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], (C["pri"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
         foot = "←→↑↓ day  ⌥←→↑↓ move  tab pick  [ ] month  t home  f focus  w week  ? keys"
-        put(h - 1, 2, self.msg or foot, C["accent"] if self.msg else C["dim"])
+        put(h - 1, 2, self.msg or bar(foot, w), C["accent"] if self.msg else C["dim"])
         self.scr.refresh()
 
     def draw_week(self, h, w):
@@ -1042,7 +1050,7 @@ class App:
         for y, row in enumerate(lines[:h - 4], 2):
             self.put_parts(y, 4, row, w)
         if len(lines) > h - 4: self.scr.addnstr(h - 2, 4, f"… {len(lines) - (h - 4)} more lines", w - 5, self.C["dim"])
-        self.scr.addnstr(h - 1, 2, self.msg or "← older  → newer  t home  f focus  c cal  ? keys", w - 3, self.C["accent"] if self.msg else self.C["dim"])
+        self.scr.addnstr(h - 1, 2, self.msg or bar("← older  → newer  t home  f focus  c cal  ? keys", w), w - 3, self.C["accent"] if self.msg else self.C["dim"])
         self.scr.refresh()
 
     def goal_order(self):
@@ -1350,15 +1358,13 @@ class App:
 
     def help(self):
         """The keys: the brain and "keys" on top, the groups in two balanced columns underneath.
-        It scrolls (arrows, trackpad, PgUp PgDn) when it doesn't fit; t f c w go to that view."""
-        self.fit(); s, C = self.scr, self.C; h, w = s.getmaxyx()
+        It scrolls (arrows, trackpad, PgUp PgDn) when it doesn't fit; t f c w go to that view.
+        Resizing lays it out again in place, keeping where you'd scrolled to."""
+        s, C = self.scr, self.C
         s.timeout(400)                                     # short waits, so a resize is noticed
-        if w < MIN_W or h < MIN_H:
-            self.too_small(); k = self.key()
-            while k is None and not self.fit(): k = self.key()
-            return self.help() if k in (None, curses.KEY_RESIZE) else None
-        note = " (run t setup first)" if terminal_needs_setup() else ""
-        keys = [(g, [(k, d + note if "⌥" in k else d) for k, d in rows]) for g, rows in KEYS]
+        if not hasattr(self, "setup_note"):                # asks Terminal's settings once, not on every resize
+            self.setup_note = " (run t setup first)" if terminal_needs_setup() else ""
+        keys = [(g, [(k, d + self.setup_note if "⌥" in k else d) for k, d in rows]) for g, rows in KEYS]
         def block(groups):                                 # one column: (text, attr) pieces per line
             kw = max(len(k) for _, rows in groups for k, _ in rows) + 3
             out = []
@@ -1367,40 +1373,44 @@ class App:
                 out += [[(f"{k:<{kw}}", 0), (d, C["dim"])] for k, d in rows]
                 out.append([])
             return out, kw + max(len(d) for _, rows in groups for _, d in rows)
-        sizes = [len(rows) + 2 for _, rows in keys]        # split the groups where the two halves are most even
-        cut = min(range(1, len(keys)), key=lambda n: abs(sum(sizes[:n]) - sum(sizes[n:])))
-        (left, lw), (right, rw) = block(keys[:cut]), block(keys[cut:])
-        gap = 6
-        if lw + gap + rw <= w - 6:                         # two columns, centred
-            x0 = max(2, (w - (lw + gap + rw)) // 2)
-            body = [[(x0, left[n] if n < len(left) else []), (x0 + lw + gap, right[n] if n < len(right) else [])]
-                    for n in range(max(len(left), len(right)))]
-        else:                                              # narrow: one column
-            one, ow = block(keys); x0 = max(2, (w - ow) // 2)
-            body = [[(x0, line)] for line in one]
-        aw = max(len(l) for l in LOGO)
-        doc = [[]] + [[((w - aw) // 2, [(line, C["pink"])])] for line in LOGO]
-        doc += [[], [((w - 4) // 2, [("keys", C["pink"] | curses.A_BOLD)])], []] + body
-        view, top = h - 2, 0
+        def layout(w):                                     # the whole page, as lines of (x, pieces)
+            sizes = [len(rows) + 2 for _, rows in keys]    # split the groups where the halves are most even
+            cut = min(range(1, len(keys)), key=lambda n: abs(sum(sizes[:n]) - sum(sizes[n:])))
+            (left, lw), (right, rw) = block(keys[:cut]), block(keys[cut:])
+            if lw + 6 + rw <= w - 6:                       # two columns, centred
+                x0 = max(2, (w - (lw + 6 + rw)) // 2)
+                body = [[(x0, left[n] if n < len(left) else []), (x0 + lw + 6, right[n] if n < len(right) else [])]
+                        for n in range(max(len(left), len(right)))]
+            else:                                          # narrow: one column
+                one, ow = block(keys); x0 = max(2, (w - ow) // 2)
+                body = [[(x0, line)] for line in one]
+            aw = max(len(l) for l in LOGO)
+            return [[]] + [[((w - aw) // 2, [(line, C["pink"])])] for line in LOGO] \
+                   + [[], [((w - 4) // 2, [("keys", C["pink"] | curses.A_BOLD)])], []] + body
+        top, size = 0, None
         while True:
-            s.erase()
-            for y, line in enumerate(doc[top:top + view]):
-                for x, pieces in line:
-                    for text, attr in pieces:
-                        if x < w - 1: s.addnstr(y, x, text, w - x - 1, attr)
-                        x += len(text)
-            more, back = top + view < len(doc), top > 0
-            foot = "  ·  ".join(t for t, on in (("↓ more", more), ("↑ back", back), ("esc close", True)) if on)
-            s.addnstr(h - 1, max(2, (w - len(foot)) // 2), foot, w - 3, C["dim"]); s.refresh()
+            self.fit(); h, w = s.getmaxyx()
+            if (h, w) != size: size, doc = (h, w), layout(w)   # (re)lay out for this size, same scroll
+            if w < MIN_W or h < MIN_H: self.too_small()
+            else:
+                view = h - 2; top = min(top, max(0, len(doc) - view))
+                s.erase()
+                for y, line in enumerate(doc[top:top + view]):
+                    for x, pieces in line:
+                        for text, attr in pieces:
+                            if x < w - 1: s.addnstr(y, x, text, w - x - 1, attr)
+                            x += len(text)
+                more, back = top + view < len(doc), top > 0
+                foot = "  ·  ".join(t for t, on in (("↓ more", more), ("↑ back", back), ("esc close", True)) if on)
+                s.addnstr(h - 1, max(2, (w - len(foot)) // 2), foot, w - 3, C["dim"]); s.refresh()
             k = self.key()
-            while k is None and not self.fit(): k = self.key()   # wait for a key, or for the window to change
-            if k is None or k == curses.KEY_RESIZE: self.fit(); return self.help()   # resized: lay it out again
+            if k is None or k == curses.KEY_RESIZE: continue   # nothing pressed, or resized: draw again
             if k == "q": return "q"
             if k in ("\x1b", "?"): return
             if k in ("t", "f", "c", "w") or (k == "g" and GOALS_ON): return k   # a view key: go there
-            last = max(0, len(doc) - view)
-            if k in (curses.KEY_DOWN, "j"): top = min(last, top + 1)
-            elif k in (curses.KEY_UP, "k"): top = max(0, top - 1)
+            view = h - 2; last = max(0, len(doc) - view)
+            if k in (curses.KEY_DOWN, curses.KEY_RIGHT, "j", "l"): top = min(last, top + 1)
+            elif k in (curses.KEY_UP, curses.KEY_LEFT, "k", "h"): top = max(0, top - 1)
             elif k in (curses.KEY_NPAGE, " "): top = min(last, top + view - 2)
             elif k == curses.KEY_PPAGE: top = max(0, top - view + 2)
             elif k == curses.KEY_HOME: top = 0
@@ -1605,6 +1615,15 @@ def keys_text():
 
 def main():
     args = sys.argv[1:]
+    os.umask(0o077)                                   # everything brain writes is readable by you only
+    data = os.path.dirname(DB)
+    if os.path.isdir(data):                           # tighten a folder made before brain did this
+        for root, dirs, files in os.walk(data):
+            for name in dirs + files:
+                try: os.chmod(os.path.join(root, name), 0o700 if name in dirs else 0o600)
+                except OSError: pass
+        try: os.chmod(data, 0o700)
+        except OSError: pass
     try:
         if not args:
             os.environ.setdefault("ESCDELAY", "25")  # snappy esc
