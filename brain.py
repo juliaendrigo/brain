@@ -331,8 +331,8 @@ class App:
         _cursor(0); curses.use_default_colors()
         dim = 8 if curses.COLORS >= 16 else 7
         if curses.COLORS >= 256:
-            # soft xterm-256 shades: blue, amber, rose, leaf, grey, teal, dusty pink
-            pal = [68, 179, 167, 107, 243, 73, 175]
+            # soft xterm-256 shades: steel blue, amber, rose, leaf, grey, teal, dusty pink
+            pal = [67, 179, 167, 107, 243, 73, 175]
         else:
             pal = [4, 3, 1, 2, dim, 6, 5]
         for n, c in enumerate(pal, 1): curses.init_pair(n, c, -1)
