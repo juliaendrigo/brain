@@ -611,7 +611,7 @@ class App:
             for line in ("empty. press a to add, or enjoy it.", "? for all the keys"):
                 put(y, max(2, (w - len(line)) // 2), line, C["dim"]); y += 1
             put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
-        foot = self.msg or "a add  ⏎ done  → working  e edit  / find  w week  g goals  ? all keys"
+        foot = self.msg or "a add  ⏎ done  → working  e edit  / find  c cal  w week  g goals  ? all keys"
         put(h - 1, 2, foot, C["now"] if self.msg else C["dim"])
         s.refresh()
 
