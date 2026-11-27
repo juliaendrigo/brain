@@ -10,8 +10,8 @@
       @keyframes tw { 0% { opacity: 0; } 3.50% { opacity: 1; } 10.00% { opacity: 1; } 13.50% { opacity: 0; } 100% { opacity: 0; } }
       .tk { opacity: 0; animation: tk 10s steps(1) infinite; }
       @keyframes tk { 0% { opacity: 1; } 10.00% { opacity: 0; } 100% { opacity: 0; } }
-      .cursor { animation: blink 1.1s steps(1) infinite; }
-      @keyframes blink { 50% { opacity: 0; } }
+      #.cursor { animation: blink 1.1s steps(1) infinite; }
+      #@keyframes blink { 50% { opacity: 0; } }
       @media (prefers-reduced-motion: reduce) { .tw, .tk, .cursor { animation: none; } .tw:first-of-type, .tk:first-of-type { opacity: 1; } }
     </style>
   </defs>
