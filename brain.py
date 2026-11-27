@@ -949,7 +949,7 @@ class App:
         nows = self.focus_list()
         self.fcur = max(0, min(getattr(self, "fcur", 0), len(nows) - 1))
         body = max(1, len(nows)) * 3 - 1                  # rows the to-dos take
-        y = min(h // 2 - 3, max(2, h - 2 - body))          # the first to-do just above the middle line
+        y = min(h // 2 - 5, max(2, h - 2 - body))          # the first to-do a little above the middle line
         top = y - len(LOGO) - 2                            # the brain right above it
         t = self.watch()
         if self.sw_entry:                                  # minutes being typed: shown, grey, until s starts them
