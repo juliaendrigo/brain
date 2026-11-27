@@ -13,7 +13,6 @@ Quick-add syntax (anywhere in the text):
   ^eom ^eoy ^eojul  end of this month / year / a named month
   15m 2h            effort
   *daily *weekly *monthly *yearly *mon *2w   repeats: ticking it off makes the next one
-  +now              straight into Now (max 3)
 
   t week            what you finished this week (t week 1: last week)
   t goals           your goals, and the to-dos moving each one
@@ -180,7 +179,6 @@ def parse(text):
         elif re.fullmatch(r"~?\d+[mh]", w):
             it["est"] = int(w.lstrip("~")[:-1]) * (60 if w[-1] == "h" else 1)
         elif w.startswith("*") and parse_every(w[1:]): it["every"] = parse_every(w[1:])
-        elif w == "+now": it["state"] = "now"
         else: words.append(w)
     it["text"] = " ".join(words)
     if it["every"] and not it["due"]: it["due"] = first_due(it["every"]).isoformat()
@@ -196,7 +194,7 @@ def short_date(iso):
 def preview(text):
     """How a typed to-do will be read, as (text, kind) parts, plus anything not understood."""
     it, out = parse(text), []
-    sec = "now" if it["state"] == "now" else section(it)
+    sec = section(it)
     out.append(("→ " + LABEL[sec], sec))
     if it["pri"]: out.append(("!" * it["pri"], "now"))
     if it["due"]: out.append((short_date(it["due"]), "late" if days_left(it) < 0 else "dim"))
@@ -423,7 +421,7 @@ class App:
             if show and buf.strip():                       # live: how it will be read
                 self.put_parts(h - 1, 2, preview(buf), w, "  ")
             else:
-                self.scr.addnstr(h - 1, 2, "enter save  esc cancel  tab complete @tag  ! @ ^fri 15m *weekly +now", w - 3, self.C["dim"])
+                self.scr.addnstr(h - 1, 2, "enter save  esc cancel  tab complete @tag  ! @ ^fri 15m *weekly", w - 3, self.C["dim"])
             self.scr.move(h - 2, 2 + len(label) + pos - off)
             k = self.key()
             if k in ("\n", "\r", curses.KEY_ENTER): break
@@ -645,7 +643,7 @@ class App:
         ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
                          ("^3d ^2w", "in 3 days, 2 weeks"), ("^5/12 ^5/12/27", "day/month(/year)"),
                          ("^eom ^eoy ^eojul", "end of month / year"), ("15m 2h", "how long it takes"),
-                         ("*weekly *mon *2w", "repeats"), ("+now", "straight into working")]),
+                         ("*weekly *mon *2w", "repeats")]),
     ]
 
     def draw_cal(self, put, h, w):
@@ -971,8 +969,6 @@ class App:
                 t = self.prompt(f"add inside “{under['text'][:30]}”  " if under else "add  ", pre, show=True)
                 if t and t.strip():
                     new = parse(t)
-                    if new["state"] == "now" and sum(i["state"] == "now" for i in self.items) >= NOW_CAP:
-                        new["state"] = "open"; self.msg = f"Now is full ({NOW_CAP}). put it in next."
                     if under: new["parent"] = under["id"]
                     self.snap(); self.items.append(new); self.commit()
                     self.cur = next((n for n, r in enumerate(self.rows) if r[0] == "i" and r[2] is new), self.cur)
@@ -1051,11 +1047,8 @@ def main():
     elif args[0] in ("-h", "--help", "help"):
         print(__doc__.strip())
     else:
-        items = load(); new = parse(" ".join(args)); note = ""
-        if new["state"] == "now" and sum(i["state"] == "now" for i in items) >= NOW_CAP:
-            new["state"], note = "open", f"  (working is full: {NOW_CAP} already)"
-        items.append(new); save(items)
-        print(f"  + {new['text']}  → {LABEL[section(new)]}{note}")
+        items = load(); new = parse(" ".join(args)); items.append(new); save(items)
+        print(f"  + {new['text']}  → {LABEL[section(new)]}")
 
 if __name__ == "__main__":
     main()
