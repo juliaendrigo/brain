@@ -26,6 +26,7 @@ from datetime import date, timedelta
 
 DB = os.path.expanduser("~/.local/share/brain/todos.json")
 GOALS = os.path.join(os.path.dirname(DB), "goals.json")
+HISTORY = os.path.join(os.path.dirname(DB), "history.json")    # undo / redo, kept between runs
 NOW_CAP = 3
 ITALIC = getattr(curses, "A_ITALIC", 0)
 
@@ -240,7 +241,11 @@ def by_hand(fallback):
 def board(items, flt=""):
     """Rows: ("h", section, count, 0) headers and ("i", section, item, depth) items."""
     week, ids = time.time() - 7 * 86400, {i["id"] for i in items}
-    match = lambda i: any(flt in (f["text"] + " " + " ".join(f["tags"])).lower() for f in family(items, i))
+    terms = flt.split()
+    def hit(f):                                           # every word must match; @word only that exact tag
+        text, tags = (f["text"] + " " + " ".join(f["tags"])).lower(), [t.lower() for t in f["tags"]]
+        return all(t[1:] in tags if t.startswith("@") and len(t) > 1 else t in text for t in terms)
+    match = lambda i: any(hit(f) for f in family(items, i))
     def nest(it, sec, depth):
         rows = [("i", it["state"] if it["state"] in ("done", "now", "blocked") else sec, it, depth)]
         ks = sorted(kids(items, it), key=lambda k: (k["state"] == "done",) + by_hand(lambda x: -score(x))(k))
@@ -327,6 +332,12 @@ class App:
         self.undo, self.redo = [], []                         # snapshots: back / forward
         self.focus, self.wk = False, None                  # wk: which week the look-back shows
         self.goals, self.gview, self.gcur = load_goals(), False, 0
+        self.cpick = 0                                     # which of the calendar day's to-dos is picked
+        try:                                               # last time's undo history, if nothing changed since
+            with open(HISTORY) as f: hist = json.load(f)
+            if hist.get("now") == json.dumps([self.items, self.goals]):
+                self.undo, self.redo = hist["undo"], hist["redo"]
+        except (FileNotFoundError, json.JSONDecodeError, KeyError): pass
         self.cal, self.day = False, date.today()
         self.quote = QUOTES[date.today().toordinal() % len(QUOTES)]
         _cursor(0); curses.use_default_colors()
@@ -349,6 +360,10 @@ class App:
     def commit(self):
         save(self.items); self.rows = board(self.items, self.flt)
         if hasattr(self, "goals"): save_goals(self.goals)
+        if hasattr(self, "undo"):
+            with open(HISTORY + ".tmp", "w") as f:
+                json.dump({"now": json.dumps([self.items, self.goals]), "undo": self.undo, "redo": self.redo}, f)
+            os.replace(HISTORY + ".tmp", HISTORY)
 
     def snap(self):
         """Remember the board before a change. A new change forgets anything you could redo."""
@@ -410,6 +425,11 @@ class App:
             elif k == "\x17":
                 cut = buf[:pos].rstrip(); cut = cut[:cut.rfind(" ") + 1] if " " in cut else ""
                 buf, pos = cut + buf[pos:], len(cut)
+            elif k == "MOVE_LEFT":                         # ⌥← a word back
+                pos = len(buf[:pos].rstrip()) ; pos = buf.rfind(" ", 0, pos) + 1
+            elif k == "MOVE_RIGHT":                        # ⌥→ a word on
+                nxt = buf.find(" ", len(buf) - len(buf[pos:].lstrip()))
+                pos = len(buf) if nxt < 0 else nxt
             elif k == "\t":
                 word = buf[:pos].split(" ")[-1]
                 if word.startswith("@"):
@@ -417,7 +437,7 @@ class App:
                     if hit:
                         add = hit[0][len(word) - 1:] + " "
                         buf, pos = buf[:pos] + add + buf[pos:], pos + len(add)
-            elif isinstance(k, str) and k.isprintable():
+            elif isinstance(k, str) and len(k) == 1 and k.isprintable():
                 buf, pos = buf[:pos] + k + buf[pos:], pos + 1
         _cursor(0)
         return buf
@@ -430,13 +450,17 @@ class App:
     # ⌥↑ ⌥↓ move the to-do itself (terminals send it as [1;3A, or as ESC + arrow)
     ESC_SEQ.update({"[1;3A": "MOVE_UP", "[1;3B": "MOVE_DOWN", "\x1b[A": "MOVE_UP", "\x1b[B": "MOVE_DOWN",
                     "\x1bOA": "MOVE_UP", "\x1bOB": "MOVE_DOWN"})
+    # ⌥← ⌥→ (calendar: move the to-do a day). terminals send [1;3D, ESC + arrow, or ESC b / ESC f
+    ESC_SEQ.update({"[1;3D": "MOVE_LEFT", "[1;3C": "MOVE_RIGHT", "\x1b[D": "MOVE_LEFT", "\x1b[C": "MOVE_RIGHT",
+                    "\x1bOD": "MOVE_LEFT", "\x1bOC": "MOVE_RIGHT", "b": "MOVE_LEFT", "f": "MOVE_RIGHT"})
 
     def key(self):
         """get_wch, but also understands raw arrow/page sequences terminals sometimes send undecoded."""
         k = self.scr.get_wch()
         if isinstance(k, int):                            # curses decoded it: catch ⌥↑ ⌥↓
             name = curses.keyname(k)
-            if name in (b"kUP3", b"kDN3"): return "MOVE_UP" if name == b"kUP3" else "MOVE_DOWN"
+            moves = {b"kUP3": "MOVE_UP", b"kDN3": "MOVE_DOWN", b"kLFT3": "MOVE_LEFT", b"kRIT3": "MOVE_RIGHT"}
+            if name in moves: return moves[name]
             return k
         if k != "\x1b": return k
         self.scr.nodelay(True); seq = ""
@@ -596,7 +620,7 @@ class App:
         ("change", [("⏎  space", "done (again to undo)"), ("→  n", "into working (max 3)"), ("←", "back to the pile"),
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
         ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
-                        ("/", "find (esc clears)")]),
+                        ("/", "find  (@tag: just that tag)")]),
         ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("g", "goals (same keys: a A e ⌫ ⌥↑↓ u)"), ("?", "these keys"), ("q", "quit")]),
         ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
                          ("^3d ^2w", "in 3 days, 2 weeks"), ("^5/12 ^5/12/27", "day/month(/year)"),
@@ -637,12 +661,15 @@ class App:
         y += 1
         label = "today" if d == today else "tomorrow" if d == today + timedelta(1) else f"{DAYS[d.weekday()]} {d.day} {calendar.month_abbr[d.month].lower()}"
         put(y, left, label, C["accent"] | curses.A_BOLD); y += 1
-        todo = sorted(due.get(d.isoformat(), []), key=lambda i: -score(i))
+        todo = self.day_todos(d)
+        self.cpick = max(0, min(self.cpick, len(todo) - 1))
         if not todo: put(y, left, "nothing due.", C["dim"])
-        for i in todo[:max(1, h - y - 3)]:
+        for n, i in enumerate(todo[:max(1, h - y - 3)]):
             hot = i["pri"] > 0
-            put(y, left, "·", C["next"]); put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], C["now"] if hot else 0); y += 1
-        put(h - 1, 2, self.msg or "←→ day  ↑↓ week  [ ] month  . today  a add on this day  t home", C["now"] if self.msg else C["dim"])
+            if n == self.cpick: put(y, left - 2, "▍", C["accent"])
+            put(y, left, "·", C["next"])
+            put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], (C["now"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
+        put(h - 1, 2, self.msg or "←→↑↓ day/week  ⌥←→↑↓ move the to-do  tab pick  [ ] month  . today  a add  t home", C["now"] if self.msg else C["dim"])
         self.scr.refresh()
 
     def draw_week(self, h, w):
@@ -737,7 +764,12 @@ class App:
             self.snap(); self.goals.remove(g); self.commit()
             self.msg = "dropped (its to-dos stay). u to undo."
         elif k in ("\n", "\r", curses.KEY_ENTER, " ", "l", "n", curses.KEY_RIGHT):   # into it: the board, just its to-dos
-            self.gview = False; self.flt = g["tag"]; self.commit(); self.cur = 0; self.move(0)
+            self.gview = False; self.flt = "@" + g["tag"]; self.commit(); self.cur = 0; self.move(0)
+
+    def day_todos(self, d):
+        """The open to-dos due on day d, most pressing first (the list under the calendar)."""
+        return sorted((i for i in self.items if i.get("due") == d.isoformat() and i["state"] != "done"),
+                      key=lambda i: -score(i))
 
     def logo(self, top, label=None, art=LOGO):
         """Draw the brain centred at row `top`; returns the row below it, or `top` if it doesn't fit."""
@@ -817,15 +849,29 @@ class App:
                 if k in (curses.KEY_LEFT, "h", "["): self.wk += 1
                 elif k in (curses.KEY_RIGHT, "l", "]"): self.wk = max(0, self.wk - 1)
             elif self.cal:
-                d = self.day
+                d, todo = self.day, self.day_todos(self.day)
+                step = {"MOVE_LEFT": -1, "MOVE_RIGHT": 1, "MOVE_UP": -7, "MOVE_DOWN": 7}
+                if k in step:                              # ⌥ + arrow: move the picked to-do, like ⌥↑↓ on the board
+                    if not todo: self.msg = "nothing due that day to move."; continue
+                    it = todo[min(self.cpick, len(todo) - 1)]
+                    self.snap(); self.day = d + timedelta(step[k]); it["due"] = self.day.isoformat(); self.commit()
+                    self.cpick = self.day_todos(self.day).index(it)
+                    self.msg = f"moved to {short_date(it['due'])}. u to undo."
+                    continue
+                if k in ("\t", curses.KEY_BTAB):              # pick the next / previous to-do of the day
+                    if todo: self.cpick = (self.cpick + (1 if k == "\t" else -1)) % len(todo)
+                    continue
+                if k == "u": self.step(True); continue
+                if k in ("r", "\x12"): self.step(False); continue
+                self.cpick = 0
                 if k in (curses.KEY_RIGHT, "l"): self.day = d + timedelta(1)
                 elif k in (curses.KEY_LEFT, "h"): self.day = d - timedelta(1)
                 elif k in (curses.KEY_DOWN, "j"): self.day = d + timedelta(7)
                 elif k in (curses.KEY_UP, "k"): self.day = d - timedelta(7)
-                elif k in ("]", curses.KEY_NPAGE, "\t"):
+                elif k in ("]", curses.KEY_NPAGE):
                     nxt = (d.replace(day=1) + timedelta(32)).replace(day=1)
                     self.day = nxt.replace(day=min(d.day, calendar.monthrange(nxt.year, nxt.month)[1]))
-                elif k in ("[", curses.KEY_PPAGE, curses.KEY_BTAB):
+                elif k in ("[", curses.KEY_PPAGE):
                     prv = (d.replace(day=1) - timedelta(1)).replace(day=1)
                     self.day = prv.replace(day=min(d.day, calendar.monthrange(prv.year, prv.month)[1]))
                 elif k in (".", curses.KEY_HOME): self.day = date.today()
