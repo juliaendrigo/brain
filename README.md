@@ -37,7 +37,6 @@ That's it. Type `t` and press Enter.
 | `/` | search (`/@garden` finds just that tag) |
 | `c` | calendar (`H` `J` `K` `L` or `⌥` + arrows move the day's to-do, `tab` picks which) |
 | `w` | look back at the week: what you finished, day by day |
-| `g` | goals: the bigger things you're working towards, and the to-dos moving each one |
 | `t` | home: back to the board from anywhere |
 | `f` | focus mode: just what you're working on |
 | `?` | all the keys |
@@ -65,14 +64,5 @@ and anything it couldn't read is shown in red with a `?`.
 
 You can also add from the command line without opening it: `t buy milk ^tom`
 print the list with `t ls`, and see your week with `t week` (`t week 1` for last week).
-
-### Goals
-
-Press `g`, then `a` to add a goal with a tag, e.g. `run a marathon @marathon`.
-Every to-do tagged `@marathon` then counts towards it. The goals page shows how
-many are open and done, when you last moved it, and the next few to-dos.
-The same keys as the board work here: `A` adds a to-do inside the selected goal,
-`⏎` marks it achieved (it moves to an "achieved" list that stays), `→` shows just its
-to-dos, `e` edits it, `⌫` drops it (`u` undoes), and `⌥↑` `⌥↓` reorder.
 
 Your list is saved on your own computer in `~/.local/share/brain/todos.json`.

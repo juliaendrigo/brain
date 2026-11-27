@@ -15,17 +15,19 @@ Quick-add syntax (anywhere in the text):
   *daily *weekly *monthly *yearly *mon *2w   repeats: ticking it off makes the next one
 
   t week            what you finished this week (t week 1: last week)
-  t goals           your goals, and the to-dos moving each one
 
-Goals: press g. Each goal has a tag; every to-do with that tag counts towards it.
-The board's keys work on goals too: a adds a goal, A adds a to-do inside it, ⏎ marks it
-achieved, → shows its to-dos, e, ⌫, ⌥↑↓, u.
 """
 import calendar, collections, curses, json, os, re, sys, time, uuid, zlib
 from datetime import date, timedelta
 
 DB = os.path.expanduser("~/.local/share/brain/todos.json")
 GOALS = os.path.join(os.path.dirname(DB), "goals.json")
+# Goals are parked: the code and ~/.local/share/brain/goals.json stay, but nothing shows them.
+# Set to True to bring them back (g opens them, t goals, goals in the week look-back, keys page).
+# How they worked: each goal has a @tag; to-dos with that tag count towards it. On the goals page the
+# board's keys apply: a adds a goal, A a to-do inside it, ⏎ achieved, → its to-dos (← back), e, ⌫, K J, u.
+GOALS_ON = False
+
 HISTORY = os.path.join(os.path.dirname(DB), "history.json")    # undo / redo, kept between runs
 NOW_CAP = 3
 ITALIC = getattr(curses, "A_ITALIC", 0)
@@ -630,7 +632,7 @@ class App:
                 put(y, max(2, (w - len(line)) // 2), line, C["dim"]); y += 1
             put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
         foot = self.msg or ("← goals  a add to it  ⏎ done  → working  h back to the pile  e edit  ? all keys" if self.from_goal
-                            else "a add  ⏎ done  → working  e edit  / find  c cal  w week  g goals  ? all keys")
+                            else "a add  ⏎ done  → working  e edit  / find  c cal  w week" + ("  g goals" if GOALS_ON else "") + "  ? all keys")
         put(h - 1, 2, foot, C["now"] if self.msg else C["dim"])
         s.refresh()
 
@@ -641,7 +643,7 @@ class App:
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
         ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("n", "note: write / edit it"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
                         ("/", "find  (@tag: just that tag)")]),
-        ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far"), ("g", "goals (same keys: a A ⏎ → e ⌫ u)"), ("?", "these keys"), ("esc", "back a page"), ("q", "quit, from anywhere")]),
+        ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far")] + ([("g", "goals (same keys: a A ⏎ → e ⌫ u)")] if GOALS_ON else []) + [("?", "these keys"), ("esc", "back a page"), ("q", "quit, from anywhere")]),
         ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
                          ("^3d ^2w", "in 3 days, 2 weeks"), ("^5/12 ^5/12/27", "day/month(/year)"),
                          ("^eom ^eoy ^eojul", "end of month / year"), ("15m 2h", "how long it takes"),
@@ -693,7 +695,7 @@ class App:
 
     def draw_week(self, h, w):
         """The look-back: what got done, day by day."""
-        lines = week_lines(self.items, self.wk, self.goals)
+        lines = week_lines(self.items, self.wk, self.goals if GOALS_ON else ())
         for y, row in enumerate(lines[:h - 4], 2):
             self.put_parts(y, 4, row, w)
         if len(lines) > h - 4: self.scr.addnstr(h - 2, 4, f"… {len(lines) - (h - 4)} more lines", w - 5, self.C["dim"])
@@ -966,6 +968,7 @@ class App:
             elif k == "f": self.focus = not self.focus; self.cal = self.gview = False; self.wk = None
             elif k == "c": self.cal = not self.cal; self.focus = self.gview = False; self.wk = None
             elif k == "w": self.wk = None if self.wk is not None else 0; self.focus = self.cal = self.gview = False
+            elif k == "g" and not GOALS_ON: pass             # goals are parked
             elif k == "g" and self.from_goal and not self.gview: self.back_to_goals(); self.focus = self.cal = False; self.wk = None
             elif k == "g": self.gview = not self.gview; self.focus = self.cal = False; self.wk = None
             elif self.gview: self.goal_keys(k)
@@ -1089,9 +1092,11 @@ def main():
         print_board(load())
     elif args[0] == "week" and len(args) <= 2 and (len(args) == 1 or args[1].isdigit()):
         print()
-        for row in week_lines(load(), int(args[1]) if len(args) > 1 else 0, load_goals()):
+        for row in week_lines(load(), int(args[1]) if len(args) > 1 else 0, load_goals() if GOALS_ON else ()):
             print("  " + "".join(t for t, _ in row))
         print()
+    elif args == ["goals"] and not GOALS_ON:
+        print("\n  goals are parked for now.\n")
     elif args == ["goals"]:
         items, goals = load(), load_goals()
         if not goals: print("\n  no goals yet. open t and press g, then a to add one.\n")
