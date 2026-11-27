@@ -15,7 +15,7 @@ with a timer inside a little braille brain.
 working 1
 ▍ ● write the report                               @work  today
 next 3
-  · !! call mum                                     @fam  tom
+  · !! call mum                                     @family  tom
   · send the council form                        @money  2d late
   · dentist                                     @health  wed
 idle 2
