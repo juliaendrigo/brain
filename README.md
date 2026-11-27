@@ -30,11 +30,11 @@ That's it. Type `t` and press Enter.
 | `→` | start working on it (up to 3 at once) |
 | `←` | put it back on the pile |
 | `e` | edit |
-| `K` `J` (or `⌥↑` `⌥↓`) | move the to-do itself up / down |
+| `m` | move the to-do: pick it up, `↑` `↓` to move it, `⏎` to put it down (`esc` puts it back) |
 | `⌫` | delete |
 | `u` / `r` | undo / redo (remembered after you quit) |
 | `/` | search (`/@garden` finds just that tag) |
-| `c` | calendar (`H` `J` `K` `L` or `⌥` + arrows move the day's to-do, `tab` picks which) |
+| `c` | calendar (`m` moves the day's to-do: arrows by day / week, `⏎` to put it down; `tab` picks which) |
 | `w` | look back at the week: what you finished, day by day |
 | `t` | home: back to the board from anywhere |
 | `f` | focus mode: just what you're working on |

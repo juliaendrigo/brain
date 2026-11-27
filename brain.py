@@ -341,6 +341,7 @@ class App:
         self.focus, self.wk = False, None                  # wk: which week the look-back shows
         self.goals, self.gview, self.gcur = load_goals(), False, 0
         self.cpick = 0                                     # which of the calendar day's to-dos is picked
+        self.grab, self.grab_moved = None, False           # the to-do picked up with m, being moved
         self.from_goal = None                              # set while looking at one goal's to-dos (← goes back)
         try:                                               # last time's undo history, if nothing changed since
             with open(HISTORY) as f: hist = json.load(f)
@@ -503,18 +504,46 @@ class App:
     def shift(self, d):
         """Move the selected to-do up (-1) or down (+1) among its neighbours, and keep that order."""
         it = self.sel()
-        if not it: return
+        if not it: return False
         r = self.rows[self.cur]; sec = r[1]
-        if sec == "done": self.msg = "done items stay in the order you finished them."; return
         sibs = [x[2] for x in self.rows if x[0] == "i" and x[1] == sec and x[2].get("parent") == it.get("parent")]
         n = next(j for j, x in enumerate(sibs) if x is it)
-        if not 0 <= n + d < len(sibs): return
-        self.snap()
+        if not 0 <= n + d < len(sibs): return False
         sibs[n], sibs[n + d] = sibs[n + d], sibs[n]
         for j, x in enumerate(sibs): x["rank"] = j
         self.commit()
         for m, row in enumerate(self.rows):               # cursor follows it
             if row[0] == "i" and row[2] is it: self.cur = m
+        return True
+
+    def pick_up(self, it):
+        """m: pick the to-do up. Arrows move it, ⏎ (or m) puts it down, esc puts it back."""
+        if not it: return
+        if not self.cal and self.rows[self.cur][1] == "done":
+            self.msg = "done items stay in the order you finished them."; return
+        self.snap(); self.grab, self.grab_moved = it, False
+
+    def grab_keys(self, k):
+        it = self.grab
+        if k in ("\n", "\r", curses.KEY_ENTER, "m", " "):   # put it down
+            self.grab = None
+            if self.grab_moved: self.msg = "moved. u to undo."
+            else: self.undo.pop()                          # nothing changed: no undo step
+            return
+        if k == "\x1b":                                    # put it back where it was
+            self.items, self.goals = json.loads(self.undo.pop()); self.grab = None; self.commit()
+            ids = [r[2]["id"] if r[0] == "i" else None for r in self.rows]
+            if it["id"] in ids: self.cur = ids.index(it["id"])
+            self.msg = "put back."; return
+        if self.cal:                                       # calendar: ←→ a day, ↑↓ a week
+            d = {curses.KEY_LEFT: -1, "h": -1, curses.KEY_RIGHT: 1, "l": 1,
+                 curses.KEY_UP: -7, "k": -7, curses.KEY_DOWN: 7, "j": 7}.get(k)
+            if d is None: return
+            self.day += timedelta(d); it["due"] = self.day.isoformat(); self.commit()
+            self.cpick = self.day_todos(self.day).index(it); self.grab_moved = True
+        else:                                              # board: ↑↓ through its section
+            d = {curses.KEY_UP: -1, "k": -1, curses.KEY_DOWN: 1, "j": 1}.get(k)
+            if d is not None and self.shift(d): self.grab_moved = True
 
     def tag_attr(self, tag):
         return self.tints[zlib.crc32(tag.lower().encode()) % len(self.tints)]
@@ -604,7 +633,8 @@ class App:
             else:
                 on = n == self.cur
                 mark = {"done": "✓", "now": "●", "blocked": "◌"}.get(sec, "·")
-                put(y, 2, "▍" if on else " ", C["accent"])
+                moving = self.grab is not None and self.grab is x
+                put(y, 2, "↕" if moving else "▍" if on else " ", C["now"] if moving else C["accent"])
                 ind = 4 + 3 * depth
                 if depth: put(y, ind - 2, "└", C["dim"])
                 put(y, ind, mark, C[sec])
@@ -629,13 +659,13 @@ class App:
             for line in ("empty. press a to add, or enjoy it.", "? for all the keys"):
                 put(y, max(2, (w - len(line)) // 2), line, C["dim"]); y += 1
             put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
-        foot = self.msg or ("← goals  a add to it  ⏎ done  → working  h back to the pile  e edit  ? all keys" if self.from_goal
+        foot = self.msg or ("moving it:  ↑↓ move  ⏎ put down  esc put back" if self.grab else None) or ("← goals  a add to it  ⏎ done  → working  h back to the pile  e edit  ? all keys" if self.from_goal
                             else "a add  ⏎ done  → working  e edit  / find  c cal  w week" + ("  g goals" if GOALS_ON else "") + "  ? all keys")
         put(h - 1, 2, foot, C["now"] if self.msg else C["dim"])
         s.refresh()
 
     KEYS = [                                              # (group, [(keys, what)])
-        ("move", [("↑ ↓  j k", "up / down"), ("⌥↑ ⌥↓  K J", "move the to-do itself"), ("PgUp PgDn", "page"),
+        ("move", [("↑ ↓  j k", "up / down"), ("m", "move it: ↑↓, then ⏎"), ("PgUp PgDn", "page"),
                   ("Home End", "top / bottom"), ("] [", "next / previous section")]),
         ("change", [("⏎  space", "done (again to undo)"), ("→  l", "into working (max 3)"), ("←", "back to the pile"),
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
@@ -685,10 +715,12 @@ class App:
         if not todo: put(y, left, "nothing due.", C["dim"])
         for n, i in enumerate(todo[:max(1, h - y - 3)]):
             hot = i["pri"] > 0
-            if n == self.cpick: put(y, left - 2, "▍", C["accent"])
+            if n == self.cpick: put(y, left - 2, "↕" if self.grab is i else "▍", C["now"] if self.grab is i else C["accent"])
             put(y, left, "·", C["next"])
             put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], (C["now"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
-        put(h - 1, 2, self.msg or "←→↑↓ day/week  ⌥+arrows or H J K L move the to-do  tab pick  [ ] month  . today  t home", C["now"] if self.msg else C["dim"])
+        foot = ("moving it:  ←→ a day  ↑↓ a week  ⏎ put down  esc put back" if self.grab
+                else "←→↑↓ day/week  m move the to-do  tab pick  [ ] month  . today  t home")
+        put(h - 1, 2, self.msg or foot, C["now"] if self.msg else C["dim"])
         self.scr.refresh()
 
     def draw_week(self, h, w):
@@ -885,13 +917,12 @@ class App:
             if k == "q": return "q"
             if k == "\x1b" and not last: break
 
-    SHIFT_MOVES = {"K": "MOVE_UP", "J": "MOVE_DOWN", "H": "MOVE_LEFT", "L": "MOVE_RIGHT"}
-
     def run(self):
         self.commit(); self.move(0)
         while True:
             self.draw(); self.msg = ""
-            k = self.key(); k = self.SHIFT_MOVES.get(k, k)   # ⇧K ⇧J ⇧H ⇧L = ⌥ + arrows, in any terminal
+            k = self.key()
+            if self.grab and k != "q": self.grab_keys(k); continue   # moving a to-do: arrows, ⏎ / esc
             it = self.sel(); page = max(1, self.scr.getmaxyx()[0] - 6)
             if k == "q": return                            # q quits, whatever page you're on
             if k == "\x1b":                                # esc steps back a page
@@ -919,13 +950,9 @@ class App:
                 elif k in (curses.KEY_RIGHT, "l", "]"): self.wk = max(0, self.wk - 1)
             elif self.cal:
                 d, todo = self.day, self.day_todos(self.day)
-                step = {"MOVE_LEFT": -1, "MOVE_RIGHT": 1, "MOVE_UP": -7, "MOVE_DOWN": 7}
-                if k in step:                              # ⌥ + arrow: move the picked to-do, like ⌥↑↓ on the board
-                    if not todo: self.msg = "nothing due that day to move."; continue
-                    it = todo[min(self.cpick, len(todo) - 1)]
-                    self.snap(); self.day = d + timedelta(step[k]); it["due"] = self.day.isoformat(); self.commit()
-                    self.cpick = self.day_todos(self.day).index(it)
-                    self.msg = f"moved to {short_date(it['due'])}. u to undo."
+                if k == "m":                               # pick the day's to-do up to move it
+                    if todo: self.pick_up(todo[min(self.cpick, len(todo) - 1)])
+                    else: self.msg = "nothing due that day to move."
                     continue
                 if k in ("\t", curses.KEY_BTAB):              # pick the next / previous to-do of the day
                     if todo: self.cpick = (self.cpick + (1 if k == "\t" else -1)) % len(todo)
@@ -955,8 +982,7 @@ class App:
                     if nows: self.set_state(nows[0], "done")
                 elif k == "u": self.step(True)
                 elif k in ("r", "\x12"): self.step(False)
-            elif k == "MOVE_UP": self.shift(-1)
-            elif k == "MOVE_DOWN": self.shift(1)
+            elif k == "m": self.pick_up(it)
             elif k in ("j", curses.KEY_DOWN, "\x0e"): self.move(1)
             elif k in ("k", curses.KEY_UP, "\x10"): self.move(-1)
             elif k in (curses.KEY_NPAGE, "\x04"): self.move(page)
