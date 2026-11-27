@@ -288,7 +288,8 @@ KEYS = [                                                  # (group, [(keys, what
                     ("/", "find  (@tag: just that tag)")]),
     ("views", [("t", "home"), ("f", "focus"), ("c", "calendar"), ("w", "the last 7 days"), ("?", "these keys"),
                ("esc", "back a page"), ("q", "quit")]),
-    ("in focus", [("⏎", "finish the first"), ("↑ ↓", "pick one"), ("⌥↑ ⌥↓", "change the order")]),
+    ("in focus", [("↑ ↓", "pick one (the pink bar)"), ("⏎  ←  b  e", "done / back to the pile / blocked / edit it"),
+                  ("⌥↑ ⌥↓", "change the order")]),
     ("in the calendar", [("← → ↑ ↓", "a day / a week"), ("⌥ + arrows", "move the to-do a day / a week"),
                          ("Tab", "pick which to-do"), ("[ ]", "month"), (".", "today"), ("a", "add on that day")]),
     ("in the last 7 days", [("← →", "older / newer")]),
@@ -774,7 +775,7 @@ class App:
         return nows or [i for i in rows if section(i) == "next"][:1]
 
     def draw_focus(self, put, h, w):
-        """Just what you're working on, each with a timer. ⏎ finishes the first; ⌥↑↓ change the order."""
+        """Just what you're working on, each with a timer. The pink bar marks the selected one; keys act on it."""
         C, s = self.C, self.scr
         nows = self.focus_list()
         self.fcur = max(0, min(getattr(self, "fcur", 0), len(nows) - 1))
@@ -786,7 +787,7 @@ class App:
         if not nows: put(y, mid("nothing on. good."), "nothing on. good.", C["dim"])
         for n, i in enumerate(nows):
             line = "● " + i["text"]; x = mid(line)
-            if len(nows) > 1 and n == self.fcur: put(y, x - 2, "▍", C["accent"])
+            if n == self.fcur: put(y, x - 2, "▍", C["accent"])
             put(y, x, "● ", C["now"] if i["state"] == "now" else C["next"]); put(y, x + 2, i["text"], curses.A_BOLD)
             hn = hint(i, "now")
             if i["state"] == "now":                       # how long you've been on it
@@ -798,7 +799,7 @@ class App:
                 if hn: self.put_hint(put, y + 1, x + len(clock) + 2, hn, C["dim"])
             elif hn: self.put_hint(put, y + 1, mid(hn), hn, C["dim"])
             y += 3
-        put(h - 1, 2, self.msg or "⏎ finish the first  ⌥↑↓ change the order  esc back", C["accent"] if self.msg else C["dim"])
+        put(h - 1, 2, self.msg or "↑↓ pick  ⏎ done  ← back to the pile  ⌥↑↓ change the order  esc back", C["accent"] if self.msg else C["dim"])
         s.refresh()
 
     def draw_cal(self, put, h, w):
@@ -1152,19 +1153,26 @@ class App:
         self.commit(); self.find(it["id"])
 
     def focus_keys(self, k):
+        """Like the board: every key acts on the selected to-do (the one with the pink bar)."""
         nows = self.focus_list()
-        if k in (" ", "\n", "\r", curses.KEY_ENTER):      # finish the first one
-            if nows: self.set_state(nows[0], "done")
-        elif k in (curses.KEY_UP, "k"): self.fcur = max(0, self.fcur - 1)
-        elif k in (curses.KEY_DOWN, "j"): self.fcur = min(len(nows) - 1, self.fcur + 1)
-        elif k in ("MOVE_UP", "MOVE_DOWN") and nows and nows[0]["state"] == "now":
-            it = nows[self.fcur]
+        it = nows[self.fcur] if nows and self.fcur < len(nows) else None
+        if k in (curses.KEY_UP, "k"): self.fcur = max(0, self.fcur - 1); return
+        if k in (curses.KEY_DOWN, "j"): self.fcur = min(len(nows) - 1, self.fcur + 1); return
+        if k == "u": self.step(True)
+        elif k == "r": self.step(False)
+        elif not it: return
+        elif k in (" ", "\n", "\r", curses.KEY_ENTER): self.set_state(it, "done")
+        elif k == curses.KEY_LEFT and it["state"] != "open": self.set_state(it, it["state"])   # back to the pile
+        elif k == curses.KEY_RIGHT and it["state"] != "now": self.set_state(it, "now")        # (top of next) into working
+        elif k == "b": self.set_state(it, "blocked")
+        elif k == "e": self.edit(it)
+        elif k in ("MOVE_UP", "MOVE_DOWN") and it["state"] == "now":
             self.snap()
             if self.shift(it, -1 if k == "MOVE_UP" else 1):
                 self.commit(); self.fcur = self.focus_list().index(it)
             else: self.undo.pop()
-        elif k == "u": self.step(True)
-        elif k == "r": self.step(False)
+        rest = self.focus_list()                           # keep the bar on it, or the nearest one left
+        self.fcur = rest.index(it) if it in rest else max(0, min(self.fcur, len(rest) - 1))
 
     def cal_keys(self, k):
         d, todo = self.day, self.day_todos(self.day)
