@@ -6,6 +6,7 @@
   t ls              print the board
   t week            what you finished in the last 7 days (t week 1: the 7 days before)
   t setup           make ⌥ + arrows work in Terminal.app
+  t welcome         the intro: a hello, what brain is, and a couple of questions
   t help            this, plus every key
 
 When adding (anywhere in the text):
@@ -29,6 +30,7 @@ GOALS_ON = False
 
 HISTORY = os.path.join(os.path.dirname(DB), "history.json")    # undo / redo, kept between runs
 BACKUPS = os.path.join(os.path.dirname(DB), "backups")          # one copy per day, the last 7 kept
+CONFIG = os.path.join(os.path.dirname(DB), "config.json")       # what t welcome asked (your name)
 NOW_CAP = 3
 MIN_W, MIN_H, CAL_H = 44, 10, 16                          # smaller than this: "make the window a bit bigger"
 ITALIC = getattr(curses, "A_ITALIC", 0)
@@ -376,7 +378,7 @@ def terminal_prefs():
     except (OSError, ValueError, subprocess.CalledProcessError, plistlib.InvalidFileException):
         return None, None
 
-def setup_terminal():
+def setup_terminal(quiet=False):
     """t setup: make ⌥↑ ⌥↓ send their own codes in Terminal.app's default profile (⌥← ⌥→ already work)."""
     import plistlib, subprocess
     if sys.platform != "darwin": print("\n  t setup is only for Terminal.app on a Mac. Other terminals need nothing.\n"); return
@@ -386,6 +388,7 @@ def setup_terminal():
     keys = profile.setdefault("keyMapBoundKeys", {})
     keys["~F700"], keys["~F701"] = "\x1b[1;3A", "\x1b[1;3B"          # option + up / down
     subprocess.run(["defaults", "import", "com.apple.Terminal", "-"], input=plistlib.dumps(prefs, fmt=plistlib.FMT_BINARY), check=True)
+    if quiet: return
     print(f"\n  done: ⌥↑ ⌥↓ now move to-dos (Terminal profile “{name}”).")
     print("  quit Terminal (⌘Q) and open it again for it to take effect.\n")
 
@@ -933,7 +936,9 @@ class App:
         cw = 5                                              # cell width
         gw = cw * 7; left = max(2, (w - gw) // 2)
         title = f"{calendar.month_name[d.month].lower()} {d.year}"
-        y = 2
+        weeks = len(calendar.Calendar().monthdatescalendar(d.year, d.month))
+        block = 3 + weeks + 2 + min(6, max(1, len(self.day_todos(d))))   # title, days, weeks, the day's list
+        y = max(2, (h - 2 - block) // 2)                    # sits in the middle of the page, not up at the top
         put(y, left + (gw - len(title)) // 2, title, C["pink"] | curses.A_BOLD); y += 2
         for n, wd in enumerate(["mo", "tu", "we", "th", "fr", "sa", "su"]):
             put(y, left + n * cw + 1, wd, C["dim"])
@@ -1095,6 +1100,104 @@ class App:
                 self.msg = f"nothing open for @{g['tag']}. A to add one."; return
             self.gview = False; self.flt = "@" + g["tag"]; self.from_goal = g["id"]
             self.commit(); self.cur = 0; self.move(0)
+
+    # ── t welcome ─────────────────────────────────────────────────────
+    def welcome(self):
+        """The intro: the brain draws itself in, what brain is in three lines, a couple of questions.
+        Any key skips an animation; esc leaves."""
+        s, C = self.scr, self.C
+        _cursor(0)
+        h, w = s.getmaxyx()
+        if w < MIN_W or h < 22: self.too_small(); s.get_wch(); return
+        W = max(len(l) for l in LOGO); left, top = (w - W) // 2, max(1, h // 2 - 10)
+        mid = lambda t: max(2, (w - dw(t)) // 2)
+        def paint(lines, attr=None):
+            for k, line in enumerate(lines): s.addnstr(top + k, left, line, w - left - 1, attr or C["pink"])
+        def wait(sec):
+            """Pause, unless a key is pressed (then: skip). Returns the key, or None."""
+            s.timeout(int(sec * 1000))
+            try: k = s.get_wch()
+            except curses.error: k = None
+            s.timeout(-1)
+            return k
+        skip = False
+        # 1. the brain draws itself in, dot by dot, sweeping left to right
+        dots = [(c * 2 + dx, r * 4 + dy, bit) for r, line in enumerate(LOGO) for c, ch in enumerate(line)
+                for (dx, dy), bit in BRAILLE_BITS.items() if 0x2800 <= ord(ch) <= 0x28FF and (ord(ch) - 0x2800) & bit]
+        rng = random.Random(7); dots.sort(key=lambda d: d[0] + rng.random() * 9)
+        s.erase()
+        for step in range(1, 31):
+            if skip: break
+            cells = [[0] * W for _ in LOGO]
+            for x, y, bit in dots[:len(dots) * step // 30]: cells[y // 4][x // 2] |= bit
+            paint(["".join(chr(0x2800 + c) for c in row) for row in cells]); s.refresh()
+            if wait(0.035) is not None: skip = True
+        paint(LOGO)
+        for n in range(1, 6):                              # "brain" types in under it
+            s.addnstr(top + len(LOGO) + 1, (w - 5) // 2, "brain"[:n], 5, C["pink"] | curses.A_BOLD); s.refresh()
+            if not skip and wait(0.06) is not None: skip = True
+        for f in (3, 6, 0):                                # a little twinkle, then it settles
+            paint(BRAIN_FRAMES[f]); s.refresh()
+            if not skip and wait(0.16) is not None: skip = True
+        # 2. what brain is, typed out
+        y = top + len(LOGO) + 4
+        lines = [("a calm to-do list for your terminal.", 0),
+                 ("add things, work on up to three, and let the rest sit idle until they're due.", C["dim"]),
+                 ("dates, repeats, a calendar, and a focus mode with a timer in the brain.", C["dim"])]
+        for k, (line, attr) in enumerate(lines):
+            for n in range(1, len(line) + 1):
+                if skip: n = len(line)
+                s.addnstr(y + k, mid(line), line[:n], w - 3, attr); s.refresh()
+                if skip: break
+                if wait(0.012) is not None: skip = True
+        s.addnstr(h - 2, mid("press any key"), "press any key", w - 3, C["dim"]); s.refresh()
+        if wait(600) == "\x1b": return
+        # 3. a couple of questions
+        cfg = {}
+        try:
+            with open(CONFIG) as f: cfg = json.load(f)
+        except (FileNotFoundError, json.JSONDecodeError): pass
+        def ask(question, hint):
+            for yy in range(y, h): s.move(yy, 0); s.clrtoeol()
+            s.addnstr(y, mid(question), question, w - 3, curses.A_BOLD)
+            s.addnstr(h - 2, mid(hint), hint, w - 3, C["dim"])
+            buf = ""; _cursor(1)
+            while True:
+                s.move(y + 2, 0); s.clrtoeol()
+                x = (w - max(12, dw(buf) + 2)) // 2
+                s.addnstr(y + 2, x, "› " + buf, w - x - 1, C["pink"]); s.move(y + 2, min(w - 1, x + 2 + dw(buf))); s.refresh()
+                k = self.key()
+                if k in ("\n", "\r", curses.KEY_ENTER): break
+                if k == "\x1b": buf = None; break
+                if k in ("\x7f", "\b", curses.KEY_BACKSPACE): buf = buf[:-1]
+                elif isinstance(k, str) and len(k) == 1 and k.isprintable() and len(buf) < 30: buf += k
+            _cursor(0); return buf
+        name = ask("what should I call you?", "type a name and press ⏎  ·  ⏎ to skip  ·  esc to leave")
+        if name is None: return
+        if name.strip(): cfg["name"] = name.strip()
+        if terminal_needs_setup():                         # only in Terminal.app, and only if it's needed
+            yes = ask("make ⌥ ↑ / ⌥ ↓ move to-dos in Terminal? (y/n)", "it adds two keys to Terminal's settings  ·  esc to leave")
+            if yes is None: return
+            if yes.strip().lower().startswith("y"):
+                try: setup_terminal(quiet=True); cfg["terminal_setup"] = True
+                except Exception: pass
+        os.makedirs(os.path.dirname(CONFIG), exist_ok=True)
+        with open(CONFIG, "w") as f: json.dump(cfg, f, indent=1, ensure_ascii=False)
+        # 4. off you go
+        for yy in range(y, h): s.move(yy, 0); s.clrtoeol()
+        hello = f"nice to meet you, {cfg['name']}." if cfg.get("name") else "all set."
+        s.addnstr(y, mid(hello), hello, w - 3, curses.A_BOLD)
+        if cfg.get("terminal_setup"):
+            note = "quit Terminal (⌘Q) and reopen it for ⌥ ↑ ⌥ ↓ to work."
+            s.addnstr(y + 1, mid(note), note, w - 3, C["dim"])
+        tips = [("a", "add a to-do"), ("⏎", "done"), ("→", "work on it"), ("?", "all the keys")]
+        line = "    ".join(f"{k}  {d}" for k, d in tips); x = mid(line)
+        for k, d in tips:
+            s.addnstr(y + 3, x, k, w - x - 1, C["pink"] | curses.A_BOLD); x += len(k) + 2
+            s.addnstr(y + 3, x, d, w - x - 1, C["dim"]); x += len(d) + 4
+        s.addnstr(h - 2, mid("press any key to start"), "press any key to start", w - 3, C["dim"]); s.refresh()
+        if wait(600) == "\x1b": return
+        self.run()
 
     def back_to_goals(self):
         """From one goal's to-dos back to the goals page, cursor on that goal."""
@@ -1380,6 +1483,9 @@ def main():
             print()
         elif args == ["setup"]:
             setup_terminal()
+        elif args == ["welcome"]:
+            os.environ.setdefault("ESCDELAY", "25"); load()
+            curses.wrapper(lambda s: App(s).welcome())
         elif args == ["goals"] and not GOALS_ON:
             print("\n  goals are parked for now.\n")
         elif args == ["goals"]:
