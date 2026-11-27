@@ -31,7 +31,7 @@ That's it. Type `t` and press Enter.
 | `←` | put it back on the pile |
 | `e` | edit |
 | `m` then `↑` `↓` | move the to-do: `m` picks it up, the arrows move it, and the next other key puts it down (`esc` puts it back) |
-| `⌥↑` `⌥↓` | move the to-do one step (only if your terminal sends Option + arrows: see below) |
+| `⇧↑` `⇧↓` (or `⌥↑` `⌥↓`) | move the to-do one step. In the calendar `⇧` + arrows move it a day / a week |
 | `⌫` | delete |
 | `u` / `r` | undo / redo (remembered after you quit) |
 | `/` | search (`/@garden` finds just that tag) |

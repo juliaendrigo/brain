@@ -478,6 +478,9 @@ class App:
     # ⌥↑ ⌥↓ move the to-do itself (terminals send it as [1;3A, or as ESC + arrow)
     ESC_SEQ.update({"[1;3A": "MOVE_UP", "[1;3B": "MOVE_DOWN", "\x1b[A": "MOVE_UP", "\x1b[B": "MOVE_DOWN",
                     "\x1bOA": "MOVE_UP", "\x1bOB": "MOVE_DOWN"})
+    # ⇧ + arrows do the same as ⌥ + arrows (most terminals send these without any setup)
+    ESC_SEQ.update({"[1;2A": "MOVE_UP", "[1;2B": "MOVE_DOWN", "[1;2D": "MOVE_LEFT", "[1;2C": "MOVE_RIGHT",
+                    "[a": "MOVE_UP", "[b": "MOVE_DOWN", "[d": "MOVE_LEFT", "[c": "MOVE_RIGHT"})
     # ⌥← ⌥→ (calendar: move the to-do a day). terminals send [1;3D, ESC + arrow, or ESC b / ESC f
     ESC_SEQ.update({"[1;3D": "MOVE_LEFT", "[1;3C": "MOVE_RIGHT", "\x1b[D": "MOVE_LEFT", "\x1b[C": "MOVE_RIGHT",
                     "\x1bOD": "MOVE_LEFT", "\x1bOC": "MOVE_RIGHT", "b": "MOVE_LEFT", "f": "MOVE_RIGHT"})
@@ -488,8 +491,13 @@ class App:
         except curses.error: return None                  # focus mode's once-a-second tick
         if isinstance(k, int):                            # curses decoded it: catch ⌥↑ ⌥↓
             name = curses.keyname(k)
-            moves = {b"kUP3": "MOVE_UP", b"kDN3": "MOVE_DOWN", b"kLFT3": "MOVE_LEFT", b"kRIT3": "MOVE_RIGHT"}
+            moves = {b"kUP3": "MOVE_UP", b"kDN3": "MOVE_DOWN", b"kLFT3": "MOVE_LEFT", b"kRIT3": "MOVE_RIGHT",
+                     b"kUP": "MOVE_UP", b"kDN": "MOVE_DOWN", b"kUP2": "MOVE_UP", b"kDN2": "MOVE_DOWN",   # ⇧↑ ⇧↓
+                     b"kLFT": "MOVE_LEFT", b"kRIT": "MOVE_RIGHT", b"kLFT2": "MOVE_LEFT", b"kRIT2": "MOVE_RIGHT"}
             if name in moves: return moves[name]
+            shifted = {curses.KEY_SR: "MOVE_UP", curses.KEY_SF: "MOVE_DOWN",
+                       curses.KEY_SLEFT: "MOVE_LEFT", curses.KEY_SRIGHT: "MOVE_RIGHT"}
+            if k in shifted: return shifted[k]
             return k
         if k != "\x1b": return k
         self.scr.nodelay(True); seq = ""
@@ -697,7 +705,7 @@ class App:
         s.refresh()
 
     KEYS = [                                              # (group, [(keys, what)])
-        ("move", [("↑ ↓  j k", "up / down"), ("m  ↑↓", "move it: m, arrows, then carry on"), ("⌥↑ ⌥↓", "move it one step (if your terminal sends ⌥)"), ("PgUp PgDn", "page"),
+        ("move", [("↑ ↓  j k", "up / down"), ("m  ↑↓", "move it: m, arrows, then carry on"), ("⇧↑ ⇧↓  ⌥↑ ⌥↓", "move it one step"), ("PgUp PgDn", "page"),
                   ("Home End", "top / bottom"), ("] [", "next / previous section")]),
         ("change", [("⏎  space", "done (again to undo)"), ("→  l", "into working (max 3)"), ("←", "back to the pile"),
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
