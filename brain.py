@@ -697,7 +697,7 @@ class App:
         s.refresh()
 
     KEYS = [                                              # (group, [(keys, what)])
-        ("move", [("↑ ↓  j k", "up / down"), ("m  ↑↓", "move it: m, arrows, then carry on"), ("PgUp PgDn", "page"),
+        ("move", [("↑ ↓  j k", "up / down"), ("m  ↑↓", "move it: m, arrows, then carry on"), ("⌥↑ ⌥↓", "move it one step (if your terminal sends ⌥)"), ("PgUp PgDn", "page"),
                   ("Home End", "top / bottom"), ("] [", "next / previous section")]),
         ("change", [("⏎  space", "done (again to undo)"), ("→  l", "into working (max 3)"), ("←", "back to the pile"),
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
@@ -985,6 +985,13 @@ class App:
                 elif k in (curses.KEY_RIGHT, "l", "]"): self.wk = max(0, self.wk - 1)
             elif self.cal:
                 d, todo = self.day, self.day_todos(self.day)
+                step = {"MOVE_LEFT": -1, "MOVE_RIGHT": 1, "MOVE_UP": -7, "MOVE_DOWN": 7}
+                if k in step:                              # ⌥ + arrow: move the picked to-do a day / a week
+                    if not todo: self.msg = "nothing due that day to move."; continue
+                    it = todo[min(self.cpick, len(todo) - 1)]
+                    self.snap(); self.day = d + timedelta(step[k]); it["due"] = self.day.isoformat(); self.commit()
+                    self.cpick = self.day_todos(self.day).index(it)
+                    continue
                 if k == "m":                               # pick the day's to-do up to move it
                     if todo: self.pick_up(todo[min(self.cpick, len(todo) - 1)])
                     else: self.msg = "nothing due that day to move."
@@ -1018,6 +1025,11 @@ class App:
                 elif k == "u": self.step(True)
                 elif k in ("r", "\x12"): self.step(False)
             elif k == "m": self.pick_up(it)
+            elif k in ("MOVE_UP", "MOVE_DOWN") and it:    # ⌥↑ ⌥↓: move it one step straight away
+                if self.rows[self.cur][1] == "done": self.msg = "done items stay in the order you finished them."
+                else:
+                    self.snap()
+                    if not self.shift(-1 if k == "MOVE_UP" else 1): self.undo.pop()
             elif k in ("j", curses.KEY_DOWN, "\x0e"): self.move(1)
             elif k in ("k", curses.KEY_UP, "\x10"): self.move(-1)
             elif k in (curses.KEY_NPAGE, "\x04"): self.move(page)
