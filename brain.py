@@ -636,7 +636,7 @@ class App:
                         off = max(0, self.edit_pos - room + 1)
                         put(y, nx + 2, text[off:off + room])
                         self.note_cursor = (y, nx + 2 + self.edit_pos - off)
-                    elif not text: put(y, nx + 2, "no note yet · ⌘→ to write one"[:room], C["dim"] | ITALIC)
+                    elif not text: put(y, nx + 2, "no note yet · N to write one"[:room], C["dim"] | ITALIC)
                     else: put(y, nx + 2, text if len(text) <= room else text[:room - 1] + "…", C["dim"])
                 if hn and ind + len(body) + len(hn) + 6 < w:
                     late = days_left(x) is not None and days_left(x) < 0 and sec != "done"
@@ -653,7 +653,7 @@ class App:
             put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
         sel = self.sel()
         if not self.msg and sel and sel["id"] in self.open_notes:
-            foot = "⌘→ edit the note  n hide it  ⏎ done  e edit  ? all keys"
+            foot = "N edit the note  n hide it  ⏎ done  e edit  ? all keys"
         else: foot = self.msg or ("← goals  a add to it  ⏎ done  → working  h back to the pile  e edit  ? all keys" if self.from_goal
                             else "a add  ⏎ done  → working  e edit  / find  c cal  w week" + ("  g goals" if GOALS_ON else "") + "  ? all keys")
         put(h - 1, 2, foot, C["now"] if self.msg else C["dim"])
@@ -664,7 +664,7 @@ class App:
                   ("Home End", "top / bottom"), ("] [", "next / previous section")]),
         ("change", [("⏎  space", "done (again to undo)"), ("→  l", "into working (max 3)"), ("←", "back to the pile"),
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
-        ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("n  ⌘→  ⌘←", "note: show / hide · edit · done"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
+        ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("n  N", "note: show / hide · edit (⏎ done)"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
                         ("/", "find  (@tag: just that tag)")]),
         ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far")] + ([("g", "goals (same keys: a A ⏎ → e ⌫ u)")] if GOALS_ON else []) + [("?", "these keys"), ("esc", "back a page"), ("q", "quit, from anywhere")]),
         ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
@@ -852,18 +852,18 @@ class App:
         while True:
             self.edit_text, self.edit_pos = buf, pos
             self.cur = next(n for n, row in enumerate(self.rows) if row[0] == "i" and row[2] is it)
-            self.msg = "editing the note:  ⌘← or ⏎ done  ⌥⏎ new line  ^U clear"
+            self.msg = "editing the note:  ⏎ done  ⌥⏎ new line  ^U clear"
             self.note_cursor = None; self.draw()
             if self.note_cursor: s.move(*self.note_cursor); s.refresh()
             key = self.key()
-            if key in ("\x01", "\x1b", "\n", "\r", curses.KEY_ENTER): break   # ⌘← (^A), ⏎ or esc: back to viewing
+            if key in ("\x1b", "\n", "\r", curses.KEY_ENTER): break     # ⏎ or esc: done, back to viewing
             elif key == "NEWLINE": buf, pos = buf[:pos] + "\n" + buf[pos:], pos + 1
             elif key in ("\x7f", "\b", curses.KEY_BACKSPACE):
                 if pos: buf, pos = buf[:pos - 1] + buf[pos:], pos - 1
             elif key == curses.KEY_DC: buf = buf[:pos] + buf[pos + 1:]
             elif key in (curses.KEY_LEFT, "\x02"): pos = max(0, pos - 1)
             elif key in (curses.KEY_RIGHT, "\x06"): pos = min(len(buf), pos + 1)
-            elif key == curses.KEY_HOME: pos = 0
+            elif key in (curses.KEY_HOME, "\x01"): pos = 0
             elif key in (curses.KEY_END, "\x05"): pos = len(buf)
             elif key == "MOVE_LEFT": pos = buf.rfind(" ", 0, max(0, pos - 1)) + 1          # ⌥← a word back
             elif key == "MOVE_RIGHT":                       # ⌥→ a word on
@@ -1044,7 +1044,7 @@ class App:
             elif k in (" ", "\n", "\r", curses.KEY_ENTER): self.set_state(it, "done")
             elif k == "n":                                 # show / hide the note under the to-do
                 self.open_notes ^= {it["id"]}; self.relayout()
-            elif k in ("N", "\x05"):                        # ⌘→ (sent as ^E): into the note, editing it
+            elif k == "N":                                 # N: into the note, editing it
                 self.open_notes.add(it["id"]); self.edit_note(it)
             elif k in ("l", curses.KEY_RIGHT):
                 if it["state"] != "now": self.set_state(it, "now")
