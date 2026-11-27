@@ -343,6 +343,7 @@ class App:
         self.goals, self.gview, self.gcur = load_goals(), False, 0
         self.cpick = 0                                     # which of the calendar day's to-dos is picked
         self.from_goal = None                              # set while looking at one goal's to-dos (← goes back)
+        self.open_notes = set()                            # to-dos whose note is shown under them (n)
         try:                                               # last time's undo history, if nothing changed since
             with open(HISTORY) as f: hist = json.load(f)
             if hist.get("now") == json.dumps([self.items, self.goals]):
@@ -373,8 +374,21 @@ class App:
             self.C = {**plain, "dim": curses.A_DIM, "later": curses.A_DIM}
             self.tints = [0]
 
+    def relayout(self):
+        """Board rows, plus ("n", sec, line, depth) rows under each to-do whose note is open."""
+        w = self.scr.getmaxyx()[1]; out = []
+        for row in board(self.items, self.flt):
+            out.append(row)
+            it = row[2]
+            if row[0] == "i" and it["id"] in self.open_notes and it.get("note"):
+                width = max(10, w - (4 + 3 * row[3] + 2) - 6)
+                for line in it["note"].split("\n"):
+                    for k in range(0, max(1, len(line)), width) if line else [0]:
+                        out.append(("n", row[1], line[k:k + width], row[3]))
+        self.rows = out
+
     def commit(self):
-        save(self.items); self.rows = board(self.items, self.flt)
+        save(self.items); self.relayout()
         if hasattr(self, "goals"): save_goals(self.goals)
         if hasattr(self, "undo"):
             with open(HISTORY + ".tmp", "w") as f:
@@ -603,6 +617,9 @@ class App:
         for n, (kind, sec, x, depth) in enumerate(self.rows[self.top:self.top + view], self.top):
             if kind == "h":
                 put(y, 2, LABEL[sec], C[sec] | curses.A_BOLD); put(y, 3 + len(LABEL[sec]), str(x), C["dim"])
+            elif kind == "n":                              # an open note, under its to-do
+                ind = 4 + 3 * depth + 2
+                put(y, ind, "│", C["dim"]); put(y, ind + 2, x, C["dim"])
             else:
                 on = n == self.cur
                 mark = {"done": "✓", "now": "●", "blocked": "◌"}.get(sec, "·")
@@ -641,7 +658,7 @@ class App:
                   ("Home End", "top / bottom"), ("] [", "next / previous section")]),
         ("change", [("⏎  space", "done (again to undo)"), ("→  l", "into working (max 3)"), ("←", "back to the pile"),
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
-        ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("n", "note: write / edit it"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
+        ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("n  N", "note: show / hide  ·  edit"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
                         ("/", "find  (@tag: just that tag)")]),
         ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far")] + ([("g", "goals (same keys: a A ⏎ → e ⌫ u)")] if GOALS_ON else []) + [("?", "these keys"), ("esc", "back a page"), ("q", "quit, from anywhere")]),
         ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
@@ -959,7 +976,7 @@ class App:
                 elif self.cal: self.cal = False
                 elif self.from_goal and not (self.focus or self.cal): self.back_to_goals()
                 elif self.flt: self.flt = ""; self.commit(); self.move(0)
-            elif k == curses.KEY_RESIZE: pass
+            elif k == curses.KEY_RESIZE: self.relayout()
             elif k == "t":                                 # home: the plain board, from anywhere
                 self.focus = self.cal = self.gview = False; self.wk = None; self.from_goal = None
                 if self.flt: self.flt = ""; self.commit(); self.move(0)
@@ -1040,7 +1057,17 @@ class App:
             elif k in ("r", "\x12"): self.step(False)
             elif it is None: continue
             elif k in (" ", "\n", "\r", curses.KEY_ENTER): self.set_state(it, "done")
-            elif k == "n": self.edit_note(it)
+            elif k == "n":                                 # show / hide the note (none yet: write one)
+                if it.get("note") and it["id"] in self.open_notes: self.open_notes.discard(it["id"])
+                elif it.get("note"): self.open_notes.add(it["id"])
+                else:
+                    self.edit_note(it)
+                    if it.get("note"): self.open_notes.add(it["id"])
+                self.relayout()
+            elif k == "N":                                 # edit the note
+                self.edit_note(it)
+                if it.get("note"): self.open_notes.add(it["id"])
+                self.relayout()
             elif k in ("l", curses.KEY_RIGHT):
                 if it["state"] != "now": self.set_state(it, "now")
             elif k == curses.KEY_LEFT and self.from_goal: self.back_to_goals()   # ← out of a goal's to-dos
@@ -1052,7 +1079,7 @@ class App:
                 if k in ("\t", ">"):                           # nest under the item above at my level
                     above = None
                     for r in reversed(self.rows[:self.cur]):
-                        if r[0] == "h": continue
+                        if r[0] != "i": continue
                         if r[3] < me[3]: break
                         if r[3] == me[3]: above = r[2]; break
                     if not above: self.msg = "nothing above to nest under."; continue
