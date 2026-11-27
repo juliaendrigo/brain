@@ -1132,13 +1132,22 @@ class App:
             for x, y, bit in dots[:len(dots) * step // 30]: cells[y // 4][x // 2] |= bit
             paint(["".join(chr(0x2800 + c) for c in row) for row in cells]); s.refresh()
             if wait(0.035) is not None: skip = True
+        paint(LOGO); s.refresh()
+        # the twinkle, straight after: each change blends in over three small steps, so the dots drift
+        cur = [list(l.ljust(W, "\u2800")) for l in LOGO]
+        for f in (3, 6, 1, 8, 4, 2, 0):
+            if skip: break
+            goal = [l.ljust(W, "\u2800") for l in BRAIN_FRAMES[f]]
+            diff = [(r, c) for r in range(len(LOGO)) for c in range(W) if cur[r][c] != goal[r][c]]
+            rng.shuffle(diff)
+            for part in range(3):
+                for r, c in diff[part::3]: cur[r][c] = goal[r][c]
+                paint(["".join(row) for row in cur]); s.refresh()
+                if wait(0.09) is not None: skip = True; break
         paint(LOGO)
-        for n in range(1, 6):                              # "brain" types in under it
+        for n in range(1, 6):                              # then "brain" types in under it
             s.addnstr(top + len(LOGO) + 1, (w - 5) // 2, "brain"[:n], 5, C["pink"] | curses.A_BOLD); s.refresh()
             if not skip and wait(0.06) is not None: skip = True
-        for f in (3, 6, 1, 8, 4, 0):                       # a little twinkle, then it settles
-            paint(BRAIN_FRAMES[f]); s.refresh()
-            if not skip and wait(0.18) is not None: skip = True
         # 2. what brain is, typed out
         y = top + len(LOGO) + 4
         lines = [("a calm to-do list for your terminal.", 0),
