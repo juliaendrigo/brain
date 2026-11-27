@@ -986,7 +986,7 @@ class App:
             if hn: self.put_hint(put, y + 1, mid(hn), hn, C["dim"])
             y += 3
         foot = ("s start the countdown  ⌫ fix  esc cancel" if self.sw_entry
-                else "⏎ done  ⌥↑↓ order  s timer  25s countdown  t home  c cal  w week  ? keys")
+                else "⏎ done  ⌥↑↓ order  s timer  mins+s countdown  t home  c cal  w week  ? keys")
         put(h - 1, 2, self.msg or foot, C["accent"] if self.msg else C["dim"])
         s.refresh()
 
