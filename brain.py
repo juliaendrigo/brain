@@ -12,9 +12,12 @@ Quick-add syntax (anywhere in the text):
   ^5  ^5/12  ^5/12/27       day / month / year (missing month or year = the current one)
   ^eom ^eoy ^eojul  end of this month / year / a named month
   15m 2h            effort
+  *daily *weekly *monthly *yearly *mon *2w   repeats: ticking it off makes the next one
   +now              straight into Now (max 3)
+
+  t week            what you finished this week (t week 1: last week)
 """
-import calendar, curses, json, os, re, sys, time, uuid, zlib
+import calendar, collections, curses, json, os, re, sys, time, uuid, zlib
 from datetime import date, timedelta
 
 DB = os.path.expanduser("~/.local/share/brain/todos.json")
@@ -80,9 +83,49 @@ def parse_due(tok):
     try: return date.fromisoformat(t)
     except ValueError: return None
 
+REPEAT_WORDS = {"daily": "1d", "day": "1d", "weekly": "1w", "week": "1w", "fortnightly": "2w",
+                "monthly": "1m", "month": "1m", "yearly": "1y", "year": "1y"}
+
+def parse_every(tok):
+    """*daily *weekly *monthly *yearly *mon *3d *2w *6m → a repeat: 'mon', '1d', '2w', '1m', '1y'."""
+    t = tok.lower()
+    if t in REPEAT_WORDS: return REPEAT_WORDS[t]
+    if t[:3] in DAYS: return t[:3]
+    m = re.fullmatch(r"(\d+)([dwmy])", t)
+    return f"{int(m[1])}{m[2]}" if m and int(m[1]) > 0 else None
+
+def every_words(e):
+    return {"1d": "daily", "1w": "weekly", "2w": "fortnightly", "1m": "monthly", "1y": "yearly"}.get(e, e)
+
+def add_months(d, n):
+    y, mo = divmod(d.month - 1 + n, 12)
+    y, mo = d.year + y, mo + 1
+    return d.replace(year=y, month=mo, day=min(d.day, calendar.monthrange(y, mo)[1]))
+
+def first_due(every):
+    """A new repeating to-do with no date starts today (or on the next of that weekday)."""
+    today = date.today()
+    if every in DAYS: return today + timedelta((DAYS.index(every) - today.weekday()) % 7)
+    return today
+
+def next_due(every, base):
+    """The next date of a repeat after `base`, never today or earlier."""
+    today = date.today()
+    if every in DAYS:
+        start = max(base, today)
+        return start + timedelta((DAYS.index(every) - start.weekday() - 1) % 7 + 1)
+    n, u = int(every[:-1]), every[-1]
+    def at(k):                                            # k steps from base (months counted from base, so 31st stays 31st)
+        if u == "d": return base + timedelta(n * k)
+        if u == "w": return base + timedelta(7 * n * k)
+        return add_months(base, k * n * (1 if u == "m" else 12))
+    k = 1
+    while at(k) <= today: k += 1
+    return at(k)
+
 def parse(text):
     it = {"id": uuid.uuid4().hex[:8], "created": time.time(), "state": "open",
-          "pri": 0, "tags": [], "due": None, "est": None}
+          "pri": 0, "tags": [], "due": None, "est": None, "every": None}
     words = []
     for w in text.split():
         if re.fullmatch(r"!{1,3}", w): it["pri"] = len(w)
@@ -91,10 +134,34 @@ def parse(text):
         elif w.startswith("^") and parse_due(w[1:]): it["due"] = parse_due(w[1:]).isoformat()
         elif re.fullmatch(r"~?\d+[mh]", w):
             it["est"] = int(w.lstrip("~")[:-1]) * (60 if w[-1] == "h" else 1)
+        elif w.startswith("*") and parse_every(w[1:]): it["every"] = parse_every(w[1:])
         elif w == "+now": it["state"] = "now"
         else: words.append(w)
     it["text"] = " ".join(words)
+    if it["every"] and not it["due"]: it["due"] = first_due(it["every"]).isoformat()
     return it
+
+def short_date(iso):
+    """'today', 'tomorrow', 'fri 4/12' or '5/1/27'."""
+    d = date.fromisoformat(iso); n = (d - date.today()).days
+    if n == 0: return "today"
+    if n == 1: return "tomorrow"
+    return f"{DAYS[d.weekday()]} {dmy(iso)}" if 0 < n < 60 else dmy(iso)
+
+def preview(text):
+    """How a typed to-do will be read, as (text, kind) parts, plus anything not understood."""
+    it, out = parse(text), []
+    sec = "now" if it["state"] == "now" else section(it)
+    out.append(("→ " + LABEL[sec], sec))
+    if it["pri"]: out.append(("!" * it["pri"], "now"))
+    if it["due"]: out.append((short_date(it["due"]), "late" if days_left(it) < 0 else "dim"))
+    if it["every"]: out.append(("↻ " + every_words(it["every"]), "dim"))
+    out += [("@" + t, "tag") for t in it["tags"]]
+    if it["est"]: out.append((f"{it['est']}m" if it["est"] < 60 else f"{it['est'] / 60:g}h", "dim"))
+    for w in text.split():                                # ^frii, *mondy: say so instead of keeping it as text
+        if len(w) > 1 and ((w[0] == "^" and not parse_due(w[1:])) or (w[0] == "*" and not parse_every(w[1:]))):
+            out.append((f"{w}?", "late"))
+    return out
 
 def days_left(it):
     return (date.fromisoformat(it["due"]) - date.today()).days if it.get("due") else None
@@ -163,11 +230,45 @@ def hint(it, sec):
     """Tags, effort, 'drop?', then the due date last so it lines up on the right."""
     d, bits = days_left(it), ["@" + t for t in it["tags"]]
     if it.get("est"): bits.append(f"{it['est']}m" if it["est"] < 60 else f"{it['est'] // 60}h")
+    if it.get("every"): bits.append("↻ " + every_words(it["every"]))
     if sec == "later" and age(it) > 21: bits.append("drop?")
     if d is not None and sec != "done":
         bits.append(f"{-d}d late" if d < 0 else "today" if d == 0 else "tom" if d == 1
                     else DAYS[date.fromisoformat(it["due"]).weekday()] if d < 7 else dmy(it["due"]))
     return "  ".join(bits)
+
+
+def week_lines(items, back=0):
+    """The look-back for one week (back=0 this week, 1 last week…): lines of (text, kind) parts."""
+    end = date.today() - timedelta(7 * back); start = end - timedelta(6)
+    lo, hi = time.mktime(start.timetuple()), time.mktime((end + timedelta(1)).timetuple())
+    done = sorted((i for i in items if i["state"] == "done" and lo <= i.get("done_at", 0) < hi),
+                  key=lambda i: i["done_at"])
+    added = sum(lo <= i["created"] < hi for i in items)
+    name = "this week" if back == 0 else "last week" if back == 1 else f"{back} weeks ago"
+    L = [[(name, "title"), (f"   {start.day}/{start.month} – {end.day}/{end.month}", "dim")], [],
+         [(f"{len(done)} done", "done"), (f" · {added} added", "dim")]]
+    tags = collections.Counter(t for i in done for t in i["tags"]).most_common(6)
+    if tags:
+        row = []
+        for t, n in tags: row += [("@" + t, "tag"), (f" {n}   ", "dim")]
+        L.append(row)
+    if not done:
+        L += [[], [("nothing finished. some weeks are like that.", "dim")]]
+    day = None
+    for i in done:
+        d = date.fromtimestamp(i["done_at"])
+        if d != day:
+            day = d; L += [[], [(f"{DAYS[d.weekday()]} {d.day}/{d.month}", "day")]]
+        row = [("  ✓ ", "done"), (i["text"], "")]
+        for t in i["tags"]: row += [("  ", ""), ("@" + t, "tag")]
+        L.append(row)
+    if back == 0:
+        opened = [i for i in items if i["state"] != "done"]
+        old = max(opened, key=age, default=None)
+        if old and age(old) >= 14:
+            L += [[], [("longest waiting: ", "dim"), (old["text"], ""), (f"  {int(age(old))} days", "dim")]]
+    return L
 
 
 # ── plain output ──────────────────────────────────────────────────────
@@ -184,7 +285,7 @@ class App:
         self.scr, self.items = scr, load()
         self.cur, self.top, self.flt, self.msg = 0, 0, "", ""
         self.undo, self.redo = [], []                         # snapshots: back / forward
-        self.focus = False
+        self.focus, self.wk = False, None                  # wk: which week the look-back shows
         self.cal, self.day = False, date.today()
         self.quote = QUOTES[date.today().toordinal() % len(QUOTES)]
         _cursor(0); curses.use_default_colors()
@@ -223,7 +324,19 @@ class App:
         r = self.rows[self.cur] if 0 <= self.cur < len(self.rows) else None
         return r[2] if r and r[0] == "i" else None
 
-    def prompt(self, label, init=""):
+    def kattr(self, kind, text=""):
+        C = self.C
+        if kind == "tag": return self.tag_attr(text[1:])
+        return {"title": C["pink"] | curses.A_BOLD, "day": C["accent"] | curses.A_BOLD, "late": C["blocked"],
+                "dim": C["dim"], "done": C["done"]}.get(kind, C.get(kind, 0))
+
+    def put_parts(self, y, x, parts, w, sep=""):
+        for n, (text, kind) in enumerate(parts):
+            if n and sep: self.scr.addnstr(y, x, sep, max(0, w - x - 1), self.C["dim"]); x += len(sep)
+            if x >= w - 1: break
+            self.scr.addnstr(y, x, text, max(0, w - x - 1), self.kattr(kind, text)); x += len(text)
+
+    def prompt(self, label, init="", show=False):
         """One-line editor: arrows, Home/End, ^A ^E ^U ^K ^W, Tab completes @tags."""
         h, w = self.scr.getmaxyx(); buf, pos = init, len(init)
         tags = sorted({t for i in self.items for t in i["tags"]})
@@ -234,7 +347,11 @@ class App:
             self.scr.move(h - 2, 0); self.scr.clrtoeol()
             self.scr.addstr(h - 2, 2, label, self.C["accent"] | curses.A_BOLD)
             self.scr.addstr(buf[off:off + room])
-            self.scr.addnstr(h - 1, 2, "enter save  esc cancel  tab complete @tag  ! @ ^fri 15m +now".ljust(w - 3), w - 3, self.C["dim"])
+            self.scr.move(h - 1, 0); self.scr.clrtoeol()
+            if show and buf.strip():                       # live: how it will be read
+                self.put_parts(h - 1, 2, preview(buf), w, "  ")
+            else:
+                self.scr.addnstr(h - 1, 2, "enter save  esc cancel  tab complete @tag  ! @ ^fri 15m *weekly +now", w - 3, self.C["dim"])
             self.scr.move(h - 2, 2 + len(label) + pos - off)
             k = self.key()
             if k in ("\n", "\r", curses.KEY_ENTER): break
@@ -340,8 +457,20 @@ class App:
         if st == "now" and it["state"] != "now" and sum(i["state"] == "now" for i in self.items) >= NOW_CAP:
             self.msg = f"{NOW_CAP} is plenty. finish or drop one first."; return
         self.snap()
+        was_done = it["state"] == "done"
         if st == "done": it["done_at"] = time.time()
         it["state"] = st if it["state"] != st else "open"
+        if it["state"] == "done" and it.get("every"):        # a repeat: the next one appears
+            base = date.fromisoformat(it["due"]) if it.get("due") else date.today()
+            nxt = {"id": uuid.uuid4().hex[:8], "created": time.time(), "state": "open", "text": it["text"],
+                   "pri": it["pri"], "tags": list(it["tags"]), "est": it.get("est"), "every": it["every"],
+                   "due": next_due(it["every"], base).isoformat()}
+            if it.get("parent"): nxt["parent"] = it["parent"]
+            self.items.append(nxt); it["next_id"] = nxt["id"]
+            self.msg = f"↻ next one {short_date(nxt['due'])}."
+        elif was_done and it.get("next_id"):                  # un-ticked: take back the one it made
+            self.items = [i for i in self.items if not (i["id"] == it["next_id"] and i["state"] == "open")]
+            it.pop("next_id")
         if it["state"] == "done":                         # ticking a parent ticks what's inside
             for f in family(self.items, it)[1:]:
                 if f["state"] != "done": f["state"], f["done_at"] = "done", it["done_at"]
@@ -362,6 +491,7 @@ class App:
         if self.flt: put(0, x + 1, f"/{self.flt}", C["accent"])
 
         if self.cal: return self.draw_cal(put, h, w)
+        if self.wk is not None: return self.draw_week(h, w)
 
         if self.focus:
             nows = [i for i in self.items if i["state"] == "now"] or \
@@ -423,7 +553,7 @@ class App:
         ("done (toggle)", "⏎   space"), ("into Now  (max 3)", "→  l  n"), ("back to the pile", "←  h"),
         ("blocked (toggle)", "b"), ("priority up / down", "+  -    or  1 2 3"), ("", ""),
         ("add  /  add inside", "a  /  A"), ("edit", "e"), ("drop", "⌫  x  d"), ("undo / redo", "u  /  r  ^r"), ("find", "/   (esc clears)"),
-        ("focus mode", "f"), ("calendar", "c"), ("quit", "q"),
+        ("focus mode", "f"), ("calendar", "c"), ("look back at the week", "w"), ("quit", "q"),
     ]
 
     def draw_cal(self, put, h, w):
@@ -466,6 +596,15 @@ class App:
         put(h - 1, 2, self.msg or "←→ day  ↑↓ week  [ ] month  t today  a add on this day  c/esc back", C["now"] if self.msg else C["dim"])
         self.scr.refresh()
 
+    def draw_week(self, h, w):
+        """The look-back: what got done, day by day."""
+        lines = week_lines(self.items, self.wk)
+        for y, row in enumerate(lines[:h - 4], 2):
+            self.put_parts(y, 4, row, w)
+        if len(lines) > h - 4: self.scr.addnstr(h - 2, 4, f"… {len(lines) - (h - 4)} more lines", w - 5, self.C["dim"])
+        self.scr.addnstr(h - 1, 2, self.msg or "← older  → newer  w/esc back", w - 3, self.C["now"] if self.msg else self.C["dim"])
+        self.scr.refresh()
+
     def logo(self, top, label=None):
         """Draw the brain centred at row `top`; returns the row below it, or `top` if it doesn't fit."""
         h, w = self.scr.getmaxyx(); aw = max(len(l) for l in LOGO)
@@ -485,7 +624,7 @@ class App:
             for k, line in enumerate(LOGO): put(3 + k, w - aw - 3, line, C["pink"])
         for y, (what, keys) in enumerate([k for k in self.KEYS if k[0] or h > 26], 3):
             put(y, 5, keys, curses.A_BOLD); put(y, 28, what, C["dim"])
-        put(y + 2, 5, "add:  !  !!  @tag  ^today ^tom ^fri ^3d ^5/12 ^eom ^eojul ^eoy  15m 2h  +now", C["dim"])
+        put(y + 2, 5, "add:  !  !!  @tag  ^today ^tom ^fri ^3d ^5/12 ^eom ^eojul ^eoy  15m 2h  *weekly *mon *2w  +now", C["dim"])
         put(y + 3, 5, "any key to go back", C["dim"])
         if w < 52 + aw + 4 and y + 5 + len(LOGO) < h - 1:      # narrow: underneath
             for k, line in enumerate(LOGO): put(y + 5 + k, 5, line, C["pink"])
@@ -497,14 +636,19 @@ class App:
             self.draw(); self.msg = ""
             k = self.key(); it = self.sel(); page = max(1, self.scr.getmaxyx()[0] - 6)
             if k in ("q", "\x1b"):
-                if self.focus: self.focus = False
+                if self.wk is not None: self.wk = None
+                elif self.focus: self.focus = False
                 elif self.cal: self.cal = False
                 elif self.flt: self.flt = ""; self.commit(); self.move(0)
                 elif k == "q": return
             elif k == curses.KEY_RESIZE: pass
             elif k == "?": self.help()
-            elif k == "f": self.focus = not self.focus; self.cal = False
-            elif k == "c": self.cal = not self.cal; self.focus = False
+            elif k == "f": self.focus = not self.focus; self.cal = False; self.wk = None
+            elif k == "c": self.cal = not self.cal; self.focus = False; self.wk = None
+            elif k == "w": self.wk = None if self.wk is not None else 0; self.focus = self.cal = False
+            elif self.wk is not None:
+                if k in (curses.KEY_LEFT, "h", "["): self.wk += 1
+                elif k in (curses.KEY_RIGHT, "l", "]"): self.wk = max(0, self.wk - 1)
             elif self.cal:
                 d = self.day
                 if k in (curses.KEY_RIGHT, "l"): self.day = d + timedelta(1)
@@ -519,7 +663,7 @@ class App:
                     self.day = prv.replace(day=min(d.day, calendar.monthrange(prv.year, prv.month)[1]))
                 elif k in ("t", "g", curses.KEY_HOME): self.day = date.today()
                 elif k in ("a", "o"):
-                    t = self.prompt(f"add for {d.isoformat()}  ")
+                    t = self.prompt(f"add for {d.isoformat()}  ", show=True)
                     if t and t.strip():
                         new = parse(t); new["due"] = new["due"] or d.isoformat()
                         self.snap(); self.items.append(new); self.commit()
@@ -542,7 +686,7 @@ class App:
             elif k in ("a", "o", "A", "O"):
                 under = it if k in "AO" else None
                 if k in "AO" and not under: continue
-                t = self.prompt(f"add inside “{under['text'][:30]}”  " if under else "add  ")
+                t = self.prompt(f"add inside “{under['text'][:30]}”  " if under else "add  ", show=True)
                 if t and t.strip():
                     new = parse(t)
                     if new["state"] == "now" and sum(i["state"] == "now" for i in self.items) >= NOW_CAP:
@@ -589,11 +733,12 @@ class App:
                 self.msg = f"dropped{f' with {len(fam) - 1} inside' if len(fam) > 1 else ''}. u to undo."
             elif k == "e":
                 raw = ("!" * it["pri"] + " " if it["pri"] else "") + it["text"] + "".join(f" @{t}" for t in it["tags"]) \
-                      + (f" ^{it['due']}" if it["due"] else "") + (f" {it['est']}m" if it.get("est") else "")
-                t = self.prompt("edit  ", raw)
+                      + (f" ^{it['due']}" if it["due"] else "") + (f" {it['est']}m" if it.get("est") else "") \
+                      + (f" *{every_words(it['every'])}" if it.get("every") else "")
+                t = self.prompt("edit  ", raw, show=True)
                 if t and t.strip():
                     self.snap(); new = parse(t)
-                    for f in ("text", "pri", "tags", "due", "est"): it[f] = new[f]
+                    for f in ("text", "pri", "tags", "due", "est", "every"): it[f] = new[f]
                     self.commit()
 
 
@@ -604,6 +749,11 @@ def main():
         curses.wrapper(lambda s: App(s).run())
     elif args == ["ls"]:
         print_board(load())
+    elif args[0] == "week" and len(args) <= 2 and (len(args) == 1 or args[1].isdigit()):
+        print()
+        for row in week_lines(load(), int(args[1]) if len(args) > 1 else 0):
+            print("  " + "".join(t for t, _ in row))
+        print()
     elif args[0] in ("-h", "--help", "help"):
         print(__doc__.strip())
     else:

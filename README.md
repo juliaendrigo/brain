@@ -34,6 +34,7 @@ That's it. Type `t` and press Enter.
 | `u` / `r` | undo / redo |
 | `/` | search |
 | `c` | calendar |
+| `w` | look back at the week: what you finished, day by day |
 | `f` | focus mode: just what you're working on |
 | `?` | all the keys |
 | `q` | quit |
@@ -51,10 +52,14 @@ Type these anywhere in the text:
 | `^5/12` | due 5 December (day/month) |
 | `^eom` `^eoy` | due end of the month, end of the year |
 | `15m` `2h` | how long it'll take |
+| `*daily` `*weekly` `*monthly` `*mon` `*2w` | repeats: tick it off and the next one appears |
 
 Example: `call the plumber ! ^fri @house 10m`
 
+While you type, the bottom line shows how it was understood (`→ next  fri 4/12  @house  10m`),
+and anything it couldn't read is shown in red with a `?`.
+
 You can also add from the command line without opening it: `t buy milk ^tom`
-and print the list with `t ls`.
+print the list with `t ls`, and see your week with `t week` (`t week 1` for last week).
 
 Your list is saved on your own computer in `~/.local/share/brain/todos.json`.
