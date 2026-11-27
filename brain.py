@@ -49,8 +49,8 @@ BRAILLE_BITS = {(0, 0): 0x01, (0, 1): 0x02, (0, 2): 0x04, (1, 0): 0x08,      # (
                 (1, 1): 0x10, (1, 2): 0x20, (0, 3): 0x40, (1, 3): 0x80}
 
 def brain_frame(f):
-    """Frame f (0-9) of the brain while the stopwatch runs. The outline (the top and bottom rows, and every
-    dot within three dots of the brain's edge, seen from any side) never moves; the dots inside move to other spots inside, the same
+    """Frame f (0-9) of the brain while the stopwatch runs. The outermost outline (every dot within two dots
+    of the brain's edge, seen from any side) never moves; the dots inside move to other spots inside, the same
     number in each cell, so it twinkles like neurons firing. Frame 0 is the plain brain."""
     if f == 0: return list(LOGO)
     W = max(len(l) for l in LOGO); cells = [list(l.ljust(W, "\u2800")) for l in LOGO]
@@ -63,8 +63,7 @@ def brain_frame(f):
     def inside(x, y): (l, r), (t, b) = span(rows, y), span(cols, x); return l <= x <= r and t <= y <= b
     def edge(x, y):
         (l, r), (t, b) = span(rows, y), span(cols, x)
-        return (x - l <= 3 or r - x <= 3 or y - t <= 3 or b - y <= 3
-                or y < 4 or y >= 4 * (len(LOGO) - 1))     # the top and bottom rows of the brain stay whole
+        return x - l <= 2 or r - x <= 2 or y - t <= 2 or b - y <= 2   # just the outermost outline stays
     rng = random.Random(f * 7919)
     for r, row in enumerate(cells):
         for c, ch in enumerate(row):
