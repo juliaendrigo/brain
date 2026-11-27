@@ -488,6 +488,7 @@ class App:
     # ⌥← ⌥→ (calendar: move the to-do a day). terminals send [1;3D, ESC + arrow, or ESC b / ESC f
     ESC_SEQ.update({"[1;3D": "MOVE_LEFT", "[1;3C": "MOVE_RIGHT", "\x1b[D": "MOVE_LEFT", "\x1b[C": "MOVE_RIGHT",
                     "\x1bOD": "MOVE_LEFT", "\x1bOC": "MOVE_RIGHT", "b": "MOVE_LEFT", "f": "MOVE_RIGHT"})
+    ESC_SEQ.update({"\r": "NEWLINE", "\n": "NEWLINE"})   # ⌥⏎ (ESC + enter): a new line in a note
 
     def key(self):
         """get_wch, but also understands raw arrow/page sequences terminals sometimes send undecoded."""
@@ -671,7 +672,7 @@ class App:
                   ("Home End", "top / bottom"), ("] [", "next / previous section")]),
         ("change", [("⏎  space", "done (again to undo)"), ("→  l", "into working (max 3)"), ("←", "back to the pile"),
                     ("b", "blocked"), ("1 2 3  + -", "priority"), ("Tab  ⇧Tab", "nest under / un-nest")]),
-        ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("n  →  ←", "note: show / hide · → edit · ← back"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
+        ("add & edit", [("a  A", "add  /  add inside"), ("e", "edit"), ("n  →  ⏎", "note: show / hide · → edit · ⏎ done"), ("⌫  x", "drop"), ("u  r", "undo / redo"),
                         ("/", "find  (@tag: just that tag)")]),
         ("views", [("t", "home: back to the board"), ("f", "focus"), ("c", "calendar"), ("w", "the week so far")] + ([("g", "goals (same keys: a A ⏎ → e ⌫ u)")] if GOALS_ON else []) + [("?", "these keys"), ("esc", "back a page"), ("q", "quit, from anywhere")]),
         ("when adding", [("! !! !!!", "priority"), ("@word", "tag"), ("^today ^tom ^fri", "due"),
@@ -866,13 +867,13 @@ class App:
             if c and c == len(lines[r]) and c % W == 0 and self.rows[vrow][2][3] == c: vrow -= 1   # end of a full row
             view = s.getmaxyx()[0] - 4
             if vrow >= self.top + view: self.top = vrow - view + 1
-            self.msg = "editing the note:  esc (or ← at the start) back to viewing  ⏎ new line"
+            self.msg = "editing the note:  ⏎ done (back to viewing)  ⌥⏎ new line"
             self.draw()
             s.move(2 + vrow - self.top, 4 + 3 * depth + 4 + c - self.rows[vrow][2][3]); s.refresh()
             key = self.key()
             line = lines[r]
-            if key == "\x1b": break
-            elif key in ("\n", "\r", curses.KEY_ENTER): lines[r:r + 1] = [line[:c], line[c:]]; r, c = r + 1, 0
+            if key in ("\x1b", "\n", "\r", curses.KEY_ENTER): break     # ⏎ or esc: back to viewing
+            elif key == "NEWLINE": lines[r:r + 1] = [line[:c], line[c:]]; r, c = r + 1, 0   # ⌥⏎
             elif key in ("\x7f", "\b", curses.KEY_BACKSPACE):
                 if c: lines[r] = line[:c - 1] + line[c:]; c -= 1
                 elif r: c = len(lines[r - 1]); lines[r - 1:r + 1] = [lines[r - 1] + line]; r -= 1
@@ -882,7 +883,6 @@ class App:
             elif key in (curses.KEY_LEFT, "\x02"):
                 if c: c -= 1
                 elif r: r -= 1; c = len(lines[r])
-                elif key == curses.KEY_LEFT: break          # ← at the start: back to viewing
             elif key in (curses.KEY_RIGHT, "\x06"):
                 if c < len(line): c += 1
                 elif r < len(lines) - 1: r, c = r + 1, 0
