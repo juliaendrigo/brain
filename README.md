@@ -30,8 +30,6 @@ That's it. Type `t` and press Enter.
 | `→` | start working on it (up to 3 at once) |
 | `←` | put it back on the pile |
 | `e` | edit |
-| `n` | show / hide the to-do's note, at the end of its line. To-dos with a note show ✎ |
-| `N` | edit the note, there at the end of the line. `⏎` saves and leaves; `⌥⏎` starts a new line |
 | `K` `J` (or `⌥↑` `⌥↓`) | move the to-do itself up / down |
 | `⌫` | delete |
 | `u` / `r` | undo / redo (remembered after you quit) |
