@@ -16,7 +16,7 @@ When adding (anywhere in the text):
   ^eom ^eoy ^eojul           end of this month / year / a named month
   *daily *weekly *monthly *yearly *mon *2w   repeats: ticking it off makes the next one
 """
-import calendar, collections, curses, json, os, re, shutil, sys, time, unicodedata, uuid, zlib
+import calendar, collections, curses, json, os, random, re, shutil, sys, time, unicodedata, uuid, zlib
 from datetime import date, timedelta
 
 DB = os.path.expanduser("~/.local/share/brain/todos.json")
@@ -43,9 +43,29 @@ LOGO = [l[_pad:].rstrip("\u2800") for l in LOGO]
 # the same brain with its name in the middle (dots around the word thinned so it reads).
 # not shown anywhere yet: kept for later (also in logo-with-name.txt). draw it with self.logo(top, art=LOGO_WORD)
 LOGO_WORD = ["⠀⠀⠀⠀⠀⠀⣀⣤⠤⠤⣒⡒⠤⡲⡖⠢⠤⡤⠤⡀", "⠀⠀⢀⠔⡙⢍⡀⡀⠸⠀⢹⠉⢻⣖⣂⠰⠀⠓⡲⣝⡶⢄", "⢀⠔⠑⢺⡿⢨⠀⠈⠒⠀⠈⠃⠀⠈⠑⡠⠈⠈⠀⠘⡄⠀⡇", "⠀⢇⠚⠫⣴⣀⣀⡀⠀brain⠀⢤⡦⠴⠉⢰⣍⡰⡇", "⠀⠸⢶⡠⠬⠀⠊⠙⣠⠄⡠⠤⠤⢤⣤⣈⣉⡞⠀⡀⠯⡷⠃", "⠀⠀⠀⠈⠉⠑⠢⠤⣧⠀⠁⡂⠀⠧⠤⠘⢁⢴⡪⠔⠉", "⠀⠀⠀⠀⠀⠀⠀⠀⠈⠒⢮⣙⣁⣰⡠⠤⠚⠁"]
-def logo_with(text, row=3):
+def brain_frame(f):
+    """Frame f (0-9) of the brain while the stopwatch runs: the outline stays, the dots inside each cell
+    move to new spots (same number of dots), so it twinkles like neurons firing. Frame 0 is the plain brain."""
+    if f == 0: return list(LOGO)
+    W = max(len(l) for l in LOGO); rng = random.Random(f * 7919)
+    out = []
+    for row, line in enumerate(LOGO):
+        cells = list(line.ljust(W, "\u2800"))
+        ink = [c for c, ch in enumerate(cells) if ch != "\u2800"]
+        if 0 < row < len(LOGO) - 1 and len(ink) > 2:          # top and bottom rows, and each row's ends, stay
+            for c in range(ink[0] + 1, ink[-1]):
+                o = ord(cells[c]) - 0x2800
+                if 0 < o < 0xFF:
+                    cells[c] = chr(0x2800 + sum(1 << b for b in rng.sample(range(8), bin(o).count("1"))))
+        out.append("".join(cells).rstrip("\u2800"))
+    return out
+
+BRAIN_FRAMES = [brain_frame(f) for f in range(10)]       # a 10-second loop
+
+def logo_with(text, row=3, base=None):
     """The brain with `text` in its middle row; the dots just around it thinned so it reads (like LOGO_WORD)."""
-    W = max(len(l) for l in LOGO); lines = [list(l.ljust(W, "\u2800")) for l in LOGO]
+    base = base or LOGO
+    W = max(len(l) for l in base); lines = [list(l.ljust(W, "\u2800")) for l in base]
     c0 = (W - len(text)) // 2; lo, hi = max(0, c0 - 1), min(W, c0 + len(text) + 1)
     def keep(ch, bits): o = ord(ch) - 0x2800; return chr(0x2800 + (o & bits)) if 0 <= o < 256 else ch
     for c in range(lo, hi):
@@ -819,7 +839,8 @@ class App:
         t = self.watch()
         if t is not None:                                  # the stopwatch, inside the brain
             tx = clock(t); attr = (C["now"] if self.sw_on else C["dim"]) | curses.A_BOLD
-            drawn = self.logo(top, art=logo_with(tx), word=tx, word_attr=attr) if h - 3 >= need + 2 else top
+            frame = BRAIN_FRAMES[int(t) % 10]              # a new frame each second (frozen while paused)
+            drawn = self.logo(top, art=logo_with(tx, base=frame), word=tx, word_attr=attr) if h - 3 >= need + 2 else top
             if drawn == top:                               # no room for the brain: just the time
                 put(top, max(2, (w - len(tx)) // 2), tx, attr); y = top + 2
             else: y = drawn + 1
