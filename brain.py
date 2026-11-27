@@ -358,7 +358,7 @@ LABEL = {"now": "working", "next": "next", "blocked": "blocked", "later": "idle"
 
 KEYS = [                                                  # (group, [(keys, what)]): the keys page and `t help`
     ('move around', [('↑ ↓  j k', 'up / down'), ('PgUp PgDn', 'a page'), ('Home End', 'top / bottom'), ('[ ]', 'previous / next section')]),
-    ('status', [('⏎  space', 'done / not done'), ('→', 'into working'), ('←', 'back to the pile'), ('b', 'blocked'), ('1 2 3  + -', 'priority'), ('Tab  ⇧Tab', 'nest / un-nest'), ('⌥↑ ⌥↓', 'move up / down')]),
+    ('status', [('⏎  space', 'done / not done'), ('→', 'into working'), ('←', 'back to the pile'), ('b', 'blocked'), ('1 2 3', 'priority (again to clear)'), ('Tab  ⇧Tab', 'nest / un-nest'), ('⌥↑ ⌥↓', 'move up / down')]),
     ('add & edit', [('a', 'add'), ('A', 'add inside'), ('e', 'edit'), ('⌫  x', 'drop'), ('u  r', 'undo / redo'), ('/', 'find  (@tag: a tag)')]),
     ('when adding', [('! !! !!!', 'priority'), ('@word', 'tag'), ('^fri ^tom ^3d', 'due'), ('^5 ^5/12 ^5/12/27', 'a date'), ('^eom ^eoy ^eojul', 'end of month / year'), ('*weekly *mon *2w', 'repeats')]),
     ('views', [('t', 'home'), ('f', 'focus'), ('c', 'calendar'), ('w', 'last 7 days  (← →)'), ('?', 'keys'), ('esc', 'back'), ('q', 'quit')]),
@@ -1476,10 +1476,8 @@ class App:
                 if it["state"] != "open": self.set_state(it, it["state"])   # toggling back = open
             elif k == "b": self.set_state(it, "blocked")
             elif k in ("\t", curses.KEY_BTAB): self.nest(it, k == "\t")
-            elif isinstance(k, str) and len(k) == 1 and k in "123+-":
-                self.snap()
-                if k in "123": it["pri"] = 0 if it["pri"] == int(k) else int(k)
-                else: it["pri"] = max(0, min(3, it["pri"] + (1 if k == "+" else -1)))
+            elif isinstance(k, str) and len(k) == 1 and k in "123":   # priority (the same number again clears it)
+                self.snap(); it["pri"] = 0 if it["pri"] == int(k) else int(k)
                 self.commit(); self.find(it["id"])
             elif k in ("x", "\x7f", "\b", curses.KEY_BACKSPACE, curses.KEY_DC):
                 fam = family(self.items, it)
