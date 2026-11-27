@@ -351,7 +351,7 @@ KEYS = [                                                  # (group, [(keys, what
                ("esc", "back a page"), ("q", "quit")]),
     ("in focus", [("↑ ↓", "pick one (the pink bar)"), ("⏎  ←  b  e", "done / back to the pile / blocked / edit it"),
                   ("⌥↑ ⌥↓", "change the order"), ("s", "start / pause the timer in the brain"),
-                  ("0", "reset the timer")]),
+                  ("0", "reset the timer"), ("25  (any minutes)", "count down from that many minutes")]),
     ("in the calendar", [("← → ↑ ↓", "a day / a week"), ("⌥ + arrows", "move the to-do a day / a week"),
                          ("Tab", "pick which to-do"), ("[ ]", "month"), (".", "today"), ("a", "add on that day")]),
     ("in the last 7 days", [("← →", "older / newer")]),
@@ -539,6 +539,7 @@ class App:
         self.cpick = 0                                     # which of the calendar day's to-dos is picked
         self.fcur = 0                                      # which working to-do is picked in focus
         self.sw_on, self.sw_start, self.sw_acc = False, 0.0, 0.0   # focus stopwatch (s), kept while t is open
+        self.sw_total, self.sw_digits, self.sw_typed, self.sw_rang = None, "", 0.0, False   # a countdown (typed minutes)
         self.from_goal = None                              # set while looking at one goal's to-dos (← goes back)
         try:                                               # last time's undo history, if nothing changed since
             with open(HISTORY) as f: hist = json.load(f)
@@ -892,7 +893,17 @@ class App:
         top = y - len(LOGO) - 2                            # the brain right above it
         t = self.watch()
         if t is not None:                                  # the stopwatch, inside the brain
-            tx = clock(t); attr = (C["now"] if self.sw_on else C["dim"]) | curses.A_BOLD
+            done = False
+            if self.sw_total:                              # a countdown: show what's left, stop at zero
+                if t >= self.sw_total:
+                    t, done, self.sw_on, self.sw_acc = self.sw_total, True, False, self.sw_total
+                    if not self.sw_rang:
+                        self.sw_rang = True
+                        try: curses.beep()
+                        except curses.error: pass
+                tx = clock(self.sw_total - t)
+            else: tx = clock(t)
+            attr = (C["blocked"] if done else C["now"] if self.sw_on else C["dim"]) | curses.A_BOLD
             frame = BRAIN_FRAMES[int(t) % 10]              # a new frame each second (frozen while paused)
             if top < 2 or self.logo(top, art=logo_with(tx, base=frame, nudge=1), word=tx, word_attr=attr) == top:
                 if y - 2 >= 2: put(y - 2, max(2, (w - len(tx)) // 2), tx, attr)   # no room for the brain: just the time
@@ -906,7 +917,7 @@ class App:
             hn = hint(i, "now")
             if hn: self.put_hint(put, y + 1, mid(hn), hn, C["dim"])
             y += 3
-        put(h - 1, 2, self.msg or "↑↓ pick  ⏎ done  ← back to the pile  ⌥↑↓ order  s timer  esc back", C["accent"] if self.msg else C["dim"])
+        put(h - 1, 2, self.msg or "↑↓ pick  ⏎ done  ← back  ⌥↑↓ order  s timer  25 countdown  esc back", C["accent"] if self.msg else C["dim"])
         s.refresh()
 
     def draw_cal(self, put, h, w):
@@ -1268,11 +1279,21 @@ class App:
 
     def focus_keys(self, k):
         """Like the board: every key acts on the selected to-do (the one with the pink bar)."""
-        if k == "s":                                       # the stopwatch in the brain: start / pause / carry on
+        if k == "s":                                       # the timer in the brain: start / pause / carry on
+            if self.sw_total and self.sw_acc >= self.sw_total and not self.sw_on:   # a finished countdown: again
+                self.sw_acc, self.sw_rang = 0.0, False
             if self.sw_on: self.sw_acc += time.time() - self.sw_start; self.sw_on = False
             else: self.sw_start, self.sw_on = time.time(), True
             return
-        if k == "0": self.sw_on, self.sw_acc = False, 0.0; return   # back to the plain brain
+        if isinstance(k, str) and k.isdigit():             # minutes typed: count down from them (0 alone: reset)
+            now = time.time()
+            quick = self.sw_digits and now - self.sw_typed < 1.5 and len(self.sw_digits) < 3
+            if k == "0" and not quick:
+                self.sw_on, self.sw_acc, self.sw_total, self.sw_digits = False, 0.0, None, ""; return
+            self.sw_digits = self.sw_digits + k if quick else k; self.sw_typed = now
+            if int(self.sw_digits):
+                self.sw_total, self.sw_acc, self.sw_start, self.sw_on, self.sw_rang = int(self.sw_digits) * 60, 0.0, now, True, False
+            return
         nows = self.focus_list()
         it = nows[self.fcur] if nows and self.fcur < len(nows) else None
         if k in (curses.KEY_UP, "k"): self.fcur = max(0, self.fcur - 1); return
