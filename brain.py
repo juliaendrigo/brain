@@ -1257,7 +1257,7 @@ class App:
         if name is None: return
         if name.strip(): cfg["name"] = self.name = name.strip()
         save_config(cfg)
-        first = ask("what's one thing on your mind?", "e.g.  call mum ^fri @family   ·   ⏎ to skip  ·  esc to leave")
+        first = ask("what's the first thing on your to-do list?", "e.g.  call mum ^fri @family   ·   ⏎ to skip  ·  esc to leave")
         if first is None: return
         added = None
         if first.strip():                                  # their first to-do, so the board isn't empty
