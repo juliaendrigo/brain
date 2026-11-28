@@ -5,7 +5,7 @@
   t buy oat milk ^fri    add a to-do from the shell (quote it if it has * or !)
   t ls              print the board
   t week            what you finished in the last 7 days (t week 1: the 7 days before)
-  t focus           straight into focus mode (t focus 25: with a 25-minute countdown)
+  t focus           a focus timer right in the shell (t focus 25: a 25-minute countdown)
   t setup           make ⌥ + arrows work in Terminal.app
   t welcome         the intro: a hello, what brain is, and a couple of questions
   t help            this, plus every key
@@ -540,6 +540,46 @@ def setup_terminal(quiet=False):
 
 
 # ── plain output ──────────────────────────────────────────────────────
+def focus_inline(minutes=None):
+    """t focus [minutes]: focus right in the shell, no full-screen app. Shows what you're working on, then
+    one live line: a count-up, or a countdown that beeps (and notifies, on a Mac) when it's done."""
+    tty = sys.stdout.isatty()
+    col = lambda n, t: f"\x1b[38;5;{n}m{t}\x1b[0m" if tty else t
+    PINK, WORK, NEXT, DIM, PRI = 175, 208, 108, 245, 214
+    rows = [r[2] for r in board(load()) if r[0] == "i"]
+    on = [i for i in rows if i["state"] == "now"] or [i for i in rows if section(i) == "next"][:1]
+    print()
+    if not on: print("  " + col(PINK, "focus") + "   " + col(DIM, "nothing on. good."))
+    for n, i in enumerate(on):
+        dot = col(WORK if i["state"] == "now" else NEXT, "●")
+        text = (col(PRI, "!" * i["pri"]) + " " if i["pri"] else "") + i["text"]
+        extra = hint(i, "now").replace("  ", " · ")
+        print("  " + (col(PINK, "focus") if n == 0 else "     ") + f"   {dot} {text}" + (f"   {col(DIM, extra)}" if extra else ""))
+    spin, start, total = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", time.time(), (minutes or 0) * 60
+    out = sys.stdout
+    if tty: out.write("\x1b[?25l")                     # hide the cursor while it ticks
+    try:
+        while True:
+            gone = time.time() - start
+            if total and gone >= total: break
+            t = clock(total - gone) + " left" if total else clock(gone)
+            out.write("\r  " + col(PINK, spin[int(gone * 8) % len(spin)]) + " " + col(WORK, t)
+                      + "   " + col(DIM, "ctrl-c to stop") + "\x1b[K"); out.flush()
+            time.sleep(0.125)
+        out.write("\r  " + col(PINK, "✓") + " " + col(WORK, clock(total)) + " done." + "\x1b[K\n\a"); out.flush()
+        if sys.platform == "darwin":                  # a gentle Mac notification too
+            import subprocess
+            subprocess.run(["osascript", "-e", f'display notification "{minutes} minutes done" with title "brain"'],
+                           capture_output=True)
+    except KeyboardInterrupt:
+        out.write("\r  " + col(DIM, f"stopped at {clock(time.time() - start)}.") + "\x1b[K\n")
+    finally:
+        if tty: out.write("\x1b[?25h")
+        out.flush()
+    print()
+
+
+# ── plain output (the board) ─────────────────────────────────────────
 def print_board(items):
     for kind, sec, x, depth in board(items):
         if kind == "h": print(f"\n{LABEL[sec]} {x}")
@@ -1658,7 +1698,7 @@ def main():
         elif args[0] == "focus" and len(args) <= 2 and (len(args) == 1 or args[1].isdigit()):
             os.environ.setdefault("ESCDELAY", "25"); load()
             mins = int(args[1]) if len(args) > 1 and 0 < int(args[1]) < 1000 else None
-            curses.wrapper(lambda s: App(s).run(focus=True, minutes=mins))
+            focus_inline(mins)                         # right in the shell: no full-screen app
         elif args == ["setup"]:
             setup_terminal()
         elif args in (["welcome"], ["welcome", "--terminal"]):   # --terminal: show the Terminal.app question (a demo)
