@@ -614,7 +614,7 @@ def focus_inline(minutes=None):
     out, fd = sys.stdout, sys.stdin.fileno()
     import re                                           # centre the brain over the to-dos, once (it never shifts)
     widest = max([dw(re.sub(r"\x1b\[[0-9;]*m", "", l)) for l in lines()] or [0])
-    pad = " " * max(2, (widest + 2 - dw(LOGO[0])) // 2)
+    pad = " " * max(2, (widest + 2 - dw(LOGO[0])) // 2 - 3)   # a touch left of centre looks centred
     def brain_art(done=False):                          # the twinkling brain, with the time inside it
         tx = clock(max(0, total - gone)) if total else clock(gone)
         sec, frac = int(gone), gone - int(gone)
