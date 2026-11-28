@@ -31,7 +31,8 @@ Pick whichever you have. It's a single Python file with no dependencies, so it w
 
 ```bash
 brew tap juliaendrigo/brain https://github.com/juliaendrigo/brain
-brew install juliaendrigo/brain/brain
+brew trust juliaendrigo/brain
+brew install brain
 ```
 
 **[uv](https://docs.astral.sh/uv/)** (Mac or Linux):

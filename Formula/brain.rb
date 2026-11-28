@@ -2,7 +2,8 @@
 
 # brain: a calm to-do list for your terminal. Install with:
 #   brew tap juliaendrigo/brain https://github.com/juliaendrigo/brain
-#   brew install juliaendrigo/brain/brain
+#   brew trust juliaendrigo/brain
+#   brew install brain
 class Brain < Formula
   desc "Calm to-do list for your terminal"
   homepage "https://github.com/juliaendrigo/brain"
