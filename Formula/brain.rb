@@ -7,14 +7,15 @@
 class Brain < Formula
   desc "Calm to-do list for your terminal"
   homepage "https://github.com/juliaendrigo/brain"
-  url "https://github.com/juliaendrigo/brain/archive/refs/tags/v1.2.0.tar.gz"
-  sha256 "3db35ee57de344edacc1695a5197029b324195c3a9fa94f6c590db7ee669db6e"
+  url "https://github.com/juliaendrigo/brain/archive/refs/tags/v1.3.1.tar.gz"
+  sha256 "c3a6482ea62b6084e9c117681c34cc3849277d3932ff0b5f5e9f8ae0a1d99d64"
   license "MIT"
 
   bottle do
-    root_url "https://github.com/juliaendrigo/brain/releases/download/v1.2.0"
-    sha256 cellar: :any_skip_relocation, all: "f7d6b206dfc86d59613ed3b15d03f68f585f7635e722d80059f33edcf4dc7119"
+    root_url "https://github.com/juliaendrigo/brain/releases/download/v1.3.1"
+    sha256 cellar: :any_skip_relocation, all: "f775b42843ee7d62c148d63597170d8a28ff5815fcf30349d254c1cc148dcd83"
   end
+
 
   depends_on "python@3.13"
 
