@@ -25,20 +25,40 @@ idle 2
 
 ## Install
 
-With Homebrew:
+Pick whichever you have. It's a single Python file with no dependencies, so it works on macOS and Linux.
+
+**Homebrew** (Mac). Ready-built, so no developer tools needed:
 
 ```bash
+brew tap juliaendrigo/brain https://github.com/juliaendrigo/brain
 brew install juliaendrigo/brain/brain
 ```
 
-Or with [uv](https://docs.astral.sh/uv/):
+**[uv](https://docs.astral.sh/uv/)** (Mac or Linux):
 
 ```bash
 uv tool install git+https://github.com/juliaendrigo/brain
 ```
 
-Then type `t`. The first time, brain says hello, asks your name, and helps you add your
-first to-do. It's a single Python file with no dependencies, so it works on macOS and Linux.
+**[pipx](https://pipx.pypa.io)** (Mac or Linux):
+
+```bash
+pipx install git+https://github.com/juliaendrigo/brain
+```
+
+**No installer**: download the one file and make it a command:
+
+```bash
+mkdir -p ~/.local/bin
+curl -fsSL https://raw.githubusercontent.com/juliaendrigo/brain/main/brain.py -o ~/.local/bin/t
+chmod +x ~/.local/bin/t
+```
+
+Then type `t` (or `brain`, except with the no-installer way). The first time, brain says hello, asks your
+name, and helps you add your first to-do.
+
+**Updating:** `brew upgrade brain`, `uv tool upgrade brain`, `pipx upgrade brain`, or run the `curl` line
+again. **Uninstalling** leaves your list where it is, in `~/.local/share/brain`.
 
 ## How it works
 
