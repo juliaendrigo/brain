@@ -5,7 +5,8 @@
   t buy oat milk ^fri    add a to-do from the shell (quote it if it has * or !)
   t ls              print the board
   t week            what you finished in the last 7 days (t week 1: the 7 days before)
-  t focus           a focus timer right in the shell (t focus 25: a 25-minute countdown)
+  t focus           a focus timer right in the shell (t focus 25: a countdown)
+                    while it runs: 1 2 3 tick off · ⏎ the first · s pause · q stop
   t setup           make ⌥ + arrows work in Terminal.app
   t welcome         the intro: a hello, what brain is, and a couple of questions
   t help            this, plus every key
@@ -539,44 +540,119 @@ def setup_terminal(quiet=False):
     print("  quit Terminal (⌘Q) and open it again for it to take effect.\n")
 
 
+# ── ticking off (shared by the app and t focus) ───────────────────────
+def spawn_next(items, it):
+    """A repeating to-do was ticked off: its next one appears."""
+    base = date.fromisoformat(it["due"]) if it.get("due") else date.today()
+    anchor = it.get("anchor") or base.day
+    nxt = {"id": uuid.uuid4().hex[:8], "created": time.time(), "state": "open", "text": it["text"],
+           "pri": it["pri"], "tags": list(it["tags"]), "every": it["every"], "anchor": anchor,
+           "due": next_due(it["every"], base, anchor).isoformat()}
+    if it.get("parent"): nxt["parent"] = it["parent"]
+    items.append(nxt); it["next_id"] = nxt["id"]
+    return nxt
+
+def tick(items, it, done=True):
+    """Tick a to-do off (with its nest, and the next one if it repeats), or (done=False) open it again."""
+    if done:
+        it["state"], it["done_at"] = "done", time.time(); it.pop("now_at", None)
+        if it.get("every"): spawn_next(items, it)
+        for f in family(items, it)[1:]:
+            if f["state"] != "done":
+                f["state"], f["done_at"] = "done", it["done_at"]; f.pop("now_at", None)
+                if f.get("every"): spawn_next(items, f)
+        return items
+    it["state"] = "open"; it.pop("done_at", None)
+    if it.get("next_id"):                                 # take back the one it made
+        items = [i for i in items if not (i["id"] == it["next_id"] and i["state"] == "open")]
+        it.pop("next_id")
+    up = it                                               # an open to-do can't sit inside a done one
+    while up.get("parent"):
+        up = next((i for i in items if i["id"] == up["parent"]), {})
+        if up.get("state") == "done": up["state"] = "open"; up.pop("done_at", None)
+    return items
+
+
 # ── plain output ──────────────────────────────────────────────────────
 def focus_inline(minutes=None):
-    """t focus [minutes]: focus right in the shell, no full-screen app. Shows what you're working on, then
-    one live line: a count-up, or a countdown that beeps (and notifies, on a Mac) when it's done."""
-    tty = sys.stdout.isatty()
+    """t focus [minutes]: focus right in the shell, no full-screen app. Shows what you're on, numbered, with
+    one live line under it: a count-up, or a countdown that beeps (and notifies, on a Mac) when it's done.
+    While it runs: a number ticks that to-do off (again: back on), ⏎ the first open one, s pauses, q stops."""
+    import select, termios, tty as ttymod
+    tty = sys.stdout.isatty() and sys.stdin.isatty()
     col = lambda n, t: f"\x1b[38;5;{n}m{t}\x1b[0m" if tty else t
-    PINK, WORK, NEXT, DIM, PRI = 175, 208, 108, 245, 214
+    PINK, WORK, NEXT, DIM, PRI, DONE = 175, 208, 108, 245, 214, 142
     rows = [r[2] for r in board(load()) if r[0] == "i"]
-    on = [i for i in rows if i["state"] == "now"] or [i for i in rows if section(i) == "next"][:1]
-    print()
-    if not on: print("  " + col(PINK, "focus") + "   " + col(DIM, "nothing on. good."))
-    for n, i in enumerate(on):
-        dot = col(WORK if i["state"] == "now" else NEXT, "●")
-        text = (col(PRI, "!" * i["pri"]) + " " if i["pri"] else "") + i["text"]
-        extra = hint(i, "now").replace("  ", " · ")
-        print("  " + (col(PINK, "focus") if n == 0 else "     ") + f"   {dot} {text}" + (f"   {col(DIM, extra)}" if extra else ""))
-    spin, start, total = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", time.time(), (minutes or 0) * 60
-    out = sys.stdout
-    if tty: out.write("\x1b[?25l")                     # hide the cursor while it ticks
+    on = ([i for i in rows if i["state"] == "now"] or [i for i in rows if section(i) == "next"][:1])[:9]
+    ids, ticked = [i["id"] for i in on], set()
+    was = {i["id"]: i["state"] for i in on}            # un-ticking puts it back exactly where it was
+    def lines():
+        out = []
+        if not on: out.append("  " + col(PINK, "focus") + "   " + col(DIM, "nothing on. good."))
+        for n, i in enumerate(on):
+            if i["id"] in ticked:
+                body = col(DONE, "✓") + " " + col(DIM, i["text"])
+            else:
+                dot = col(WORK if i["state"] == "now" else NEXT, "●")
+                text = (col(PRI, "!" * i["pri"]) + " " if i["pri"] else "") + i["text"]
+                extra = hint(i, "now").replace("  ", " · ")
+                body = f"{dot} {text}" + (f"   {col(DIM, extra)}" if extra else "")
+            num = col(DIM, str(n + 1)) if len(on) > 1 or tty else ""
+            out.append("  " + (col(PINK, "focus") if n == 0 else "     ") + f"   {num} {body}")
+        return out
+    def toggle(n):                                      # tick off / back on, saved straight away
+        if not 0 <= n < len(ids): return
+        items = load(); it = next((i for i in items if i["id"] == ids[n]), None)
+        if not it: return
+        undo = ids[n] in ticked
+        items = tick(items, it, done=not undo)
+        if undo and was[ids[n]] == "now": it["state"], it["now_at"] = "now", time.time()   # back into working
+        save(items)
+        ticked.symmetric_difference_update({ids[n]})
+    spin, total = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", (minutes or 0) * 60
+    gone, last, paused = 0.0, time.time(), False
+    out, fd = sys.stdout, sys.stdin.fileno()
+    block = lines(); print(); print("\n".join(block)); print()
+    old = termios.tcgetattr(fd) if tty else None
+    if tty: ttymod.setcbreak(fd); out.write("\x1b[?25l")   # read single keys; hide the cursor
+    result = None
     try:
         while True:
-            gone = time.time() - start
-            if total and gone >= total: break
-            t = clock(total - gone) + " left" if total else clock(gone)
-            out.write("\r  " + col(PINK, spin[int(gone * 8) % len(spin)]) + " " + col(WORK, t)
-                      + "   " + col(DIM, "ctrl-c to stop") + "\x1b[K"); out.flush()
-            time.sleep(0.125)
+            now = time.time()
+            if not paused: gone += now - last
+            last = now
+            if total and gone >= total: result = "done"; break
+            keys = "  ".join(str(n + 1) for n in range(len(on)))
+            t = (clock(total - gone) + " left" if total else clock(gone)) + (" (paused)" if paused else "")
+            help_ = (f"{keys} tick off · " if on else "") + ("s resume" if paused else "s pause") + " · q stop"
+            out.write("\r  " + col(PINK, " " if paused else spin[int(gone * 8) % len(spin)]) + " "
+                      + col(WORK, t) + "    " + col(DIM, help_) + "\x1b[K"); out.flush()
+            if tty and select.select([sys.stdin], [], [], 0.125)[0]:
+                k = os.read(fd, 1).decode(errors="ignore")
+                if k in ("q", "\x1b"): result = "stopped"; break
+                if k == "s": paused = not paused
+                elif k.isdigit() and k != "0": toggle(int(k) - 1)
+                elif k in ("\n", "\r"):
+                    first = next((n for n, i in enumerate(ids) if i not in ticked), None)
+                    if first is not None: toggle(first)
+                else: continue
+                block = lines()                         # redraw the list above, in place
+                out.write(f"\r\x1b[{len(block) + 1}A" + "".join("\r" + l + "\x1b[K\n" for l in block) + "\n")
+            elif not tty: time.sleep(0.125)
+    except KeyboardInterrupt:
+        result = "stopped"
+    finally:
+        if tty: termios.tcsetattr(fd, termios.TCSADRAIN, old); out.write("\x1b[?25h")
+    if result == "done":
         out.write("\r  " + col(PINK, "✓") + " " + col(WORK, clock(total)) + " done." + "\x1b[K\n\a"); out.flush()
         if sys.platform == "darwin":                  # a gentle Mac notification too
             import subprocess
             subprocess.run(["osascript", "-e", f'display notification "{minutes} minutes done" with title "brain"'],
                            capture_output=True)
-    except KeyboardInterrupt:
-        out.write("\r  " + col(DIM, f"stopped at {clock(time.time() - start)}.") + "\x1b[K\n")
-    finally:
-        if tty: out.write("\x1b[?25h")
-        out.flush()
-    print()
+    else:
+        out.write("\r  " + col(DIM, f"stopped at {clock(gone)}.") + "\x1b[K\n")
+    if ticked: out.write("  " + col(DONE, f"✓ {len(ticked)} ticked off.") + "\n")
+    out.write("\n"); out.flush()
 
 
 # ── plain output (the board) ─────────────────────────────────────────
@@ -864,40 +940,22 @@ class App:
         j = heads.index(mine) + d
         self.cur = heads[j % len(heads)] + 1
 
-    def spawn(self, it):
-        """A repeating to-do was ticked off: its next one appears."""
-        base = date.fromisoformat(it["due"]) if it.get("due") else date.today()
-        anchor = it.get("anchor") or base.day
-        nxt = {"id": uuid.uuid4().hex[:8], "created": time.time(), "state": "open", "text": it["text"],
-               "pri": it["pri"], "tags": list(it["tags"]), "every": it["every"], "anchor": anchor,
-               "due": next_due(it["every"], base, anchor).isoformat()}
-        if it.get("parent"): nxt["parent"] = it["parent"]
-        self.items.append(nxt); it["next_id"] = nxt["id"]
-        return nxt
-
     def set_state(self, it, st):
         if st == "now" and it["state"] != "now" and sum(i["state"] == "now" for i in self.items) >= NOW_CAP:
             self.msg = f"{NOW_CAP} is plenty. finish or drop one first."; return
         self.snap()
         was_done, was_now = it["state"] == "done", it["state"] == "now"
-        if st == "done": it["done_at"] = time.time()
-        it["state"] = st if it["state"] != st else "open"
-        if it["state"] == "now" and not was_now: it["now_at"] = time.time()   # the focus timer starts
-        elif it["state"] != "now": it.pop("now_at", None)
-        if it["state"] == "done":
-            if it.get("every"): self.msg = f"↻ next one {short_date(self.spawn(it)['due'])}."
-            for f in family(self.items, it)[1:]:          # ticking a parent ticks its nest (and repeats those)
-                if f["state"] != "done":
-                    f["state"], f["done_at"] = "done", it["done_at"]; f.pop("now_at", None)
-                    if f.get("every"): self.spawn(f)
-        elif was_done:
-            if it.get("next_id"):                         # un-ticked: take back the one it made
-                self.items = [i for i in self.items if not (i["id"] == it["next_id"] and i["state"] == "open")]
-                it.pop("next_id")
-            up = it                                       # an open to-do can't sit inside a done one
-            while up.get("parent"):
-                up = next((i for i in self.items if i["id"] == up["parent"]), {})
-                if up.get("state") == "done": up["state"] = "open"; up.pop("done_at", None)
+        new = st if it["state"] != st else "open"
+        if new == "done":                                 # ticked off: the shared way (nest, repeats)
+            self.items = tick(self.items, it)
+            if it.get("next_id"):
+                nxt = next(i for i in self.items if i["id"] == it["next_id"]); self.msg = f"↻ next one {short_date(nxt['due'])}."
+        elif was_done:                                    # back on: the shared way (takes back its repeat)
+            self.items = tick(self.items, it, done=False); it["state"] = new
+        else:
+            it["state"] = new
+            if new == "now" and not was_now: it["now_at"] = time.time()   # the focus timer starts
+            elif new != "now": it.pop("now_at", None)
         self.commit(); self.find(it["id"])
 
     def too_small(self, taller=False):
