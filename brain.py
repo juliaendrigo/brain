@@ -609,10 +609,31 @@ def focus_inline(minutes=None):
         if undo and was[ids[n]] == "now": it["state"], it["now_at"] = "now", time.time()   # back into working
         save(items)
         ticked.symmetric_difference_update({ids[n]})
-    spin, total = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏", (minutes or 0) * 60
+    total = (minutes or 0) * 60
     gone, last, paused = 0.0, time.time(), False
     out, fd = sys.stdout, sys.stdin.fileno()
-    block = lines(); print(); print("\n".join(block)); print()
+    def brain_art(done=False):                          # the twinkling brain, with the time inside it
+        tx = clock(max(0, total - gone)) if total else clock(gone)
+        sec, frac = int(gone), gone - int(gone)
+        frame = blend_frame((sec - 1) % 10, sec % 10, min(3, int(frac / 0.1) + 1)) if sec and not paused \
+                else BRAIN_FRAMES[sec % 10]
+        tcol = DIM if paused else (175 if done else WORK)
+        art = []
+        for line in logo_with(tx, base=frame, nudge=1):
+            if tx in line:
+                a, b = line.split(tx, 1); art.append("  " + col(PINK, a) + col(tcol, "\x1b[1m" + tx) + col(PINK, b))
+            else: art.append("  " + col(PINK, line))
+        return art
+    def screen(status, done=False):                     # the whole block: brain, to-dos, the key line
+        return brain_art(done) + [""] + lines() + ["", "  " + status]
+    print()
+    shown = screen("")
+    out.write("\n".join(shown)); out.flush()
+    def redraw(status, done=False):
+        nonlocal shown
+        new = screen(status, done)
+        out.write(f"\r\x1b[{len(shown) - 1}A" + "\n".join(l + "\x1b[K" for l in new)); out.flush()
+        shown = new
     old = termios.tcgetattr(fd) if tty else None
     if tty: ttymod.setcbreak(fd); out.write("\x1b[?25l")   # read single keys; hide the cursor
     result = None
@@ -622,11 +643,9 @@ def focus_inline(minutes=None):
             if not paused: gone += now - last
             last = now
             if total and gone >= total: result = "done"; break
-            keys = "  ".join(str(n + 1) for n in range(len(on)))
-            t = (clock(total - gone) + " left" if total else clock(gone)) + (" (paused)" if paused else "")
-            help_ = (f"{keys} tick off · " if on else "") + ("s resume" if paused else "s pause") + " · q stop"
-            out.write("\r  " + col(PINK, " " if paused else spin[int(gone * 8) % len(spin)]) + " "
-                      + col(WORK, t) + "    " + col(DIM, help_) + "\x1b[K"); out.flush()
+            keys = " ".join(str(n + 1) for n in range(len(on)))
+            help_ = (f"{keys} tick off · " if on else "") + ("paused · s resume" if paused else "s pause") + " · q stop"
+            redraw(col(DIM, help_))
             if tty and select.select([sys.stdin], [], [], 0.125)[0]:
                 k = os.read(fd, 1).decode(errors="ignore")
                 if k in ("q", "\x1b"): result = "stopped"; break
@@ -635,22 +654,20 @@ def focus_inline(minutes=None):
                 elif k in ("\n", "\r"):
                     first = next((n for n, i in enumerate(ids) if i not in ticked), None)
                     if first is not None: toggle(first)
-                else: continue
-                block = lines()                         # redraw the list above, in place
-                out.write(f"\r\x1b[{len(block) + 1}A" + "".join("\r" + l + "\x1b[K\n" for l in block) + "\n")
             elif not tty: time.sleep(0.125)
     except KeyboardInterrupt:
         result = "stopped"
     finally:
         if tty: termios.tcsetattr(fd, termios.TCSADRAIN, old); out.write("\x1b[?25h")
     if result == "done":
-        out.write("\r  " + col(PINK, "✓") + " " + col(WORK, clock(total)) + " done." + "\x1b[K\n\a"); out.flush()
+        gone = total; redraw(col(PINK, "✓ ") + col(WORK, clock(total)) + " done.", done=True)
+        out.write("\n\a"); out.flush()
         if sys.platform == "darwin":                  # a gentle Mac notification too
             import subprocess
             subprocess.run(["osascript", "-e", f'display notification "{minutes} minutes done" with title "brain"'],
                            capture_output=True)
     else:
-        out.write("\r  " + col(DIM, f"stopped at {clock(gone)}.") + "\x1b[K\n")
+        redraw(col(DIM, f"stopped at {clock(gone)}.")); out.write("\n")
     if ticked: out.write("  " + col(DONE, f"✓ {len(ticked)} ticked off.") + "\n")
     out.write("\n"); out.flush()
 
