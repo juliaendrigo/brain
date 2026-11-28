@@ -6,8 +6,8 @@ A calm to-do list for your terminal.
 
 Type `t` and your list is there: what you're working on, what's coming up this week, and
 everything else resting until it's due. Add things in plain words (`call mum ^fri @family`),
-work on up to three at a time, and when you need to concentrate, focus mode shows just those,
-with a timer inside a little braille brain.
+work on up to three at a time, and when you need to concentrate, work on them in focus mode 
+with a timer or countdown.
 
 ```
 ▍brain  ● 1 working  ● 3 next  ● 2 idle
@@ -25,9 +25,9 @@ idle 2
 
 ## Install
 
-Pick whichever you have. It's a single Python file with no dependencies, so it works on macOS and Linux.
+It's a single Python file with no dependencies, works on macOS and Linux.
 
-**Homebrew** (Mac). Ready-built, so no developer tools needed:
+**Homebrew** (Mac). Ready-built, so no dev tools needed:
 
 ```bash
 brew tap juliaendrigo/brain https://github.com/juliaendrigo/brain
@@ -55,15 +55,14 @@ curl -fsSL https://raw.githubusercontent.com/juliaendrigo/brain/main/brain.py -o
 chmod +x ~/.local/bin/t
 ```
 
-Then type `t` (or `brain`, except with the no-installer way). The first time, brain says hello, asks your
-name, and helps you add your first to-do.
+Then type `t` (or `brain`, except with the no-installer way). brain greets you and helps you add your first to-do.
 
 **Updating:** `brew upgrade brain`, `uv tool upgrade brain`, `pipx upgrade brain`, or run the `curl` line
 again. **Uninstalling** leaves your list where it is, in `~/.local/share/brain`.
 
 ## How it works
 
-Your to-dos sit in a few sections:
+Your to-dos sit in a 5 sections:
 
 - **working**: what you're on right now. Never more than three.
 - **next**: anything due in the next 7 days, or overdue.
@@ -93,8 +92,8 @@ part of the text.
 
 ### Focus
 
-`f` shows only what you're working on. `s` starts a timer in the middle of the brain, which
-twinkles while it runs. Type a number of minutes and press `s` for a countdown.
+`f` shows only what you're working on. `s` starts and stops a timer. 
+Type a number of minutes and press `s` for a countdown.
 
 ### From the shell
 
@@ -103,6 +102,8 @@ t 'water plants *weekly'     # add (quote it if it has * or !)
 t ls                         # print the board
 t week                       # what you finished in the last 7 days
 t help                       # every command and key
+t focus                      # start focus mode w/ timer
+t focus 25                   # start focus mode w/ 25' countdown 
 ```
 
 ## Option + arrows in Terminal.app
