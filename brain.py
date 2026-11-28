@@ -5,6 +5,7 @@
   t buy oat milk ^fri    add a to-do from the shell (quote it if it has * or !)
   t ls              print the board
   t week            what you finished in the last 7 days (t week 1: the 7 days before)
+  t focus           straight into focus mode (t focus 25: with a 25-minute countdown)
   t setup           make ⌥ + arrows work in Terminal.app
   t welcome         the intro: a hello, what brain is, and a couple of questions
   t help            this, plus every key
@@ -1427,8 +1428,12 @@ class App:
             elif k == curses.KEY_HOME: top = 0
             elif k == curses.KEY_END: top = last
 
-    def run(self):
+    def run(self, focus=False, minutes=None):
+        """The app. focus: open straight into focus mode (t focus); minutes: with that countdown running."""
         self.refresh(); self.move(0)                       # opening t changes nothing on disk
+        if focus: self.focus, self.fcur = True, 0
+        if minutes:
+            self.sw_total, self.sw_acc, self.sw_start, self.sw_on, self.sw_rang = minutes * 60, 0.0, time.time(), True, False
         while True:
             self.draw(); self.msg = ""
             self.scr.timeout(100 if self.focus and self.sw_on else 400)   # look at the window size a few times a second
@@ -1650,6 +1655,10 @@ def main():
             for row in week_lines(load(), int(args[1]) if len(args) > 1 else 0, (load_goals() or []) if GOALS_ON else ()):
                 print("  " + "".join(t for t, _ in row))
             print()
+        elif args[0] == "focus" and len(args) <= 2 and (len(args) == 1 or args[1].isdigit()):
+            os.environ.setdefault("ESCDELAY", "25"); load()
+            mins = int(args[1]) if len(args) > 1 and 0 < int(args[1]) < 1000 else None
+            curses.wrapper(lambda s: App(s).run(focus=True, minutes=mins))
         elif args == ["setup"]:
             setup_terminal()
         elif args in (["welcome"], ["welcome", "--terminal"]):   # --terminal: show the Terminal.app question (a demo)
