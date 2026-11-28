@@ -13,14 +13,14 @@ with a timer inside a little braille brain.
 ▍brain  ● 1 working  ● 3 next  ● 2 idle
 
 working 1
-▍ ● write the report                               @work  today
+▍ ● write the report                                @work  today
 next 3
   · !! call mum                                     @family  tom
-  · send the council form                        @money  2d late
-  · dentist                                     @health  wed
+  · send the form                                @money  2d late
+  · dentist appt                                    @health  wed
 idle 2
-  · sew a shirt                                   @skills
-  · set up uptime kuma                           @homelab
+  · plan hike 
+  · buy new ssd                                         @homelab
 ```
 
 ## Install
