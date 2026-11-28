@@ -101,8 +101,6 @@ Type a number of minutes and press `s` for a countdown.
 t 'water plants *weekly'     # add (quote it if it has * or !)
 t ls                         # print the board
 t week                       # what you finished in the last 7 days
-t focus 25                   # a focus timer right in the shell (t focus: counts up);
-                             # press 1 2 3 to tick off, s to pause, q to stop
 t help                       # every command and key
 t focus                      # start focus mode w/ timer
 t focus 25                   # start focus mode w/ 25' countdown 

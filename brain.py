@@ -612,6 +612,9 @@ def focus_inline(minutes=None):
     total = (minutes or 0) * 60
     gone, last, paused = 0.0, time.time(), False
     out, fd = sys.stdout, sys.stdin.fileno()
+    import re                                           # centre the brain over the to-dos, once (it never shifts)
+    widest = max([dw(re.sub(r"\x1b\[[0-9;]*m", "", l)) for l in lines()] or [0])
+    pad = " " * max(2, (widest + 2 - dw(LOGO[0])) // 2)
     def brain_art(done=False):                          # the twinkling brain, with the time inside it
         tx = clock(max(0, total - gone)) if total else clock(gone)
         sec, frac = int(gone), gone - int(gone)
@@ -621,8 +624,8 @@ def focus_inline(minutes=None):
         art = []
         for line in logo_with(tx, base=frame, nudge=1):
             if tx in line:
-                a, b = line.split(tx, 1); art.append("  " + col(PINK, a) + col(tcol, "\x1b[1m" + tx) + col(PINK, b))
-            else: art.append("  " + col(PINK, line))
+                a, b = line.split(tx, 1); art.append(pad + col(PINK, a) + col(tcol, "\x1b[1m" + tx) + col(PINK, b))
+            else: art.append(pad + col(PINK, line))
         return art
     def screen(status, done=False):                     # the whole block: brain, to-dos, the key line
         return brain_art(done) + [""] + lines() + ["", "  " + status]
