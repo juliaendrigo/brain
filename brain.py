@@ -1154,7 +1154,7 @@ class App:
                 if items:
                     late = day < today
                     hot = any(i["pri"] for i in items)
-                    dot = "•"                                     # one size for every day, so nothing touches the highlight
+                    dot = "•" if day == d else "⦁"                # the mid-size spot (between • and ●); the small one beside the highlight
                     put(y, x + 3, dot, C["blocked"] if late else C["pri"] if hot else C["next"])
             y += 1
         # the selected day
