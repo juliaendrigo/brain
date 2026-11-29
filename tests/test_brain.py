@@ -102,6 +102,23 @@ class Dates(unittest.TestCase):
         self.assertEqual(brain.bar("a  b  c  ? keys", 12), "a  ? keys")
 
 
+class Logo(unittest.TestCase):
+    def test_dots_drawn_at_their_columns_and_blank_braille_never_sent(self):
+        # old ncurses drops blank braille in some terminals (Ghostty), sliding the stem to the left
+        drawn = {}
+        class Screen:
+            def getmaxyx(self): return 40, 100
+            def addnstr(self, y, x, text, n, attr=0): drawn.update({(y, x + i): ch for i, ch in enumerate(text)})
+            addstr = lambda self, y, x, text, attr=0: self.addnstr(y, x, text, len(text))
+        app = object.__new__(brain.App); app.scr, app.C = Screen(), {"pink": 0}
+        for art, word in [(brain.LOGO, "brain"), (brain.logo_with("12:34", base=brain.BRAIN_FRAMES[3]), "12:34")]:
+            drawn.clear(); app.logo(5, art=art, word=word)
+            self.assertNotIn("⠀", drawn.values())
+            left = (100 - max(len(l) for l in art)) // 2
+            want = {(5 + r, left + c): ch for r, line in enumerate(art) for c, ch in enumerate(line) if ch != "⠀"}
+            self.assertEqual(drawn, want)
+
+
 class Storage(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp()) / "brain"

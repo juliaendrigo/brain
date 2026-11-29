@@ -75,6 +75,12 @@ def brain_frame(f):
 
 BRAIN_FRAMES = [brain_frame(f) for f in range(10)]       # a 10-second loop
 
+def dot_runs(line):
+    """The runs of dots in a line of braille art, each with its column. The blank braille (U+2800) between them
+    is never drawn: old ncurses (python.org's Pythons on a Mac) takes it for empty space in some terminals
+    (Ghostty) and leaves it out, which slides the rest of the line to the left."""
+    return [(m.start(), m.group()) for m in re.finditer("[^⠀]+", line)]
+
 _BLEND = {}
 def blend_frame(a, b, part):
     """Part of the way (part of 3) from frame a to frame b: a third of the changing characters at a time,
@@ -1306,7 +1312,9 @@ class App:
         W = max(len(l) for l in LOGO); left, top = (w - W) // 2, max(1, h // 2 - 10)
         mid = lambda t: max(2, (w - dw(t)) // 2)
         def paint(lines, attr=None):
-            for k, line in enumerate(lines): s.addnstr(top + k, left, line, w - left - 1, attr or C["pink"])
+            for k, line in enumerate(lines):
+                for c, run in dot_runs(line):
+                    if left + c < w - 1: s.addnstr(top + k, left + c, run, w - left - c - 1, attr or C["pink"])
         def wait(sec):
             """Pause, unless a key is pressed (then: skip). Returns the key, or None."""
             s.timeout(int(sec * 1000))
@@ -1483,7 +1491,8 @@ class App:
         if top + len(art) >= h - 2 or aw + 4 >= w: return top
         left = (w - aw) // 2
         for k, line in enumerate(art):
-            self.scr.addnstr(top + k, left, line, w - left - 1, self.C["pink"])
+            for c, run in dot_runs(line):                 # each run of dots at its own column
+                if left + c < w - 1: self.scr.addnstr(top + k, left + c, run, w - left - c - 1, self.C["pink"])
             if word in line:                              # the word (or the time) inside it, a touch stronger
                 self.scr.addstr(top + k, left + line.index(word), word,
                                 word_attr if word_attr is not None else self.C["pink"] | curses.A_BOLD)
@@ -1519,7 +1528,7 @@ class App:
                 one, ow = block(keys); x0 = max(2, (w - ow) // 2)
                 body = [[(x0, line)] for line in one]
             aw = max(len(l) for l in LOGO)
-            return [[]] + [[((w - aw) // 2, [(line, C["pink"])])] for line in LOGO] \
+            return [[]] + [[((w - aw) // 2 + c, [(run, C["pink"])]) for c, run in dot_runs(line)] for line in LOGO] \
                    + [[], [((w - 4) // 2, [("keys", C["pink"] | curses.A_BOLD)])], []] + body
         top, size = 0, None
         while True:
