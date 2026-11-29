@@ -1,0 +1,16 @@
+name: tests
+on:
+  push: { branches: [main] }
+  pull_request:
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, python: /usr/bin/python3 }   # Apple's own Python (3.9), as every Mac has
+          - { os: ubuntu-latest, python: python3 }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: ${{ matrix.python }} --version && ${{ matrix.python }} -m unittest discover tests

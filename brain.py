@@ -227,15 +227,16 @@ def parse_due(tok):
     m = re.fullmatch(r"(\d{1,2})(?:/(\d{1,2})(?:/(\d{2}|\d{4}))?)?", t)   # ^5  ^5/12  ^5/12/27: day/month/year
     if m:
         day = int(m[1])
-        try:
-            if m[3]:                                      # a year given: exactly that
-                return date(int(m[3]) + (2000 if len(m[3]) == 2 else 0), int(m[2]), day)
-            if m[2]:                                      # day/month: this year's, or next year's if it's passed
-                d = date(today.year, int(m[2]), day)
-                return d if d >= today else date(today.year + 1, int(m[2]), day)
-            d = today.replace(day=day)                    # just a day: this month's, or next month's if it's passed
-            return d if d >= today else add_months(today.replace(day=1), 1).replace(day=day)
-        except ValueError: return None                    # no such day (^31/11): the preview flags it
+        if m[3]:                                          # a year given: exactly that
+            try: return date(int(m[3]) + (2000 if len(m[3]) == 2 else 0), int(m[2]), day)
+            except ValueError: return None                # no such day (^31/11/27): the preview flags it
+        tries = ((y, int(m[2])) for y in range(today.year, today.year + 5)) if m[2] else \
+                ((d.year, d.month) for d in (add_months(today.replace(day=1), k) for k in range(3)))
+        for y, mo in tries:                               # the next one still to come that exists (^31 in
+            try: d = date(y, mo, day)                     # November: 31 Dec; ^29/2: the next leap year)
+            except ValueError: continue
+            if d >= today: return d
+        return None                                       # no such day (^31/11): the preview flags it
     m = re.fullmatch(r"(\d+)([dw])", t)
     if m: return today + timedelta(int(m[1]) * (7 if m[2] == "w" else 1))
     try: return date.fromisoformat(t)
@@ -548,7 +549,10 @@ def spawn_next(items, it):
     nxt = {"id": uuid.uuid4().hex[:8], "created": time.time(), "state": "open", "text": it["text"],
            "pri": it["pri"], "tags": list(it["tags"]), "every": it["every"], "anchor": anchor,
            "due": next_due(it["every"], base, anchor).isoformat()}
-    if it.get("parent"): nxt["parent"] = it["parent"]
+    if it.get("parent"):                                  # never inside a ticked-off nest, where it would hide
+        up = next((i for i in items if i["id"] == it["parent"]), {})
+        nest = it["parent"] if up.get("state") != "done" else up.get("next_id")   # the nest's own next one
+        if nest: nxt["parent"] = nest
     items.append(nxt); it["next_id"] = nxt["id"]
     return nxt
 
@@ -1648,8 +1652,10 @@ class App:
         self.commit(); self.find(it["id"])
 
     def edit(self, it):
+        due = it["due"] and dmy(it["due"])               # ^3/12, unless that reads as another day (overdue): the full date
+        if due and parse_due(due) != date.fromisoformat(it["due"]): due = it["due"]
         raw = ("!" * it["pri"] + " " if it["pri"] else "") + it["text"] + "".join(f" @{t}" for t in it["tags"]) \
-              + (f" ^{dmy(it['due'])}" if it["due"] else "") + (f" *{every_words(it['every'])}" if it.get("every") else "")
+              + (f" ^{due}" if due else "") + (f" *{every_words(it['every'])}" if it.get("every") else "")
         t = self.prompt("edit  ", raw, show=True)
         if not t or not t.strip() or t == raw: return      # nothing changed: no undo step either
         self.sync(); it = self.find(it["id"])
@@ -1657,6 +1663,7 @@ class App:
         new = parse(t)
         if all(it.get(f) == new[f] for f in ("text", "pri", "tags", "due", "every")): return
         self.snap()
+        if new["due"] != it["due"]: it.pop("anchor", None)  # a new date: a monthly repeat keeps the new day
         for f in ("text", "pri", "tags", "due", "every"): it[f] = new[f]
         self.commit(); self.find(it["id"])
 
