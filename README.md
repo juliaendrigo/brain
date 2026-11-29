@@ -6,46 +6,27 @@ A calm to-do list for your terminal.
 
 Type `t` and your list is there: what you're working on, what's coming up this week, and
 everything else resting until it's due. Add things in plain words (`call mum ^fri @family`),
-work on up to three at a time, and when you need to concentrate, work on them in focus mode 
+work on up to three at a time, and when you need to concentrate, work on them in focus mode
 with a timer or countdown.
 
 ```
 ▍brain  ● 1 working  ● 3 next  ● 2 idle
 
 working 1
-▍ ● write the report                                @work  today
+▍ ● write the report                                  @work  today
 next 3
-  · !! call mum                                     @family  tom
-  · send the form                                @money  2d late
-  · dentist appt                                    @health  wed
+  · !! call mum                                       @family  tom
+  · send the form                                  @money  2d late
+  · dentist appointment                               @health  wed
 idle 2
-  · plan hike 
-  · buy new ssd                                         @homelab
+  · plan hike
+  · buy new ssd                                           @homelab
 ```
 
 ## Install
 
-It's a single Python file with no dependencies, works on macOS and Linux.
-
-**Homebrew** (Mac). Ready-built, so no dev tools needed:
-
-```bash
-brew tap juliaendrigo/brain https://github.com/juliaendrigo/brain
-brew trust juliaendrigo/brain
-brew install brain
-```
-
-**[uv](https://docs.astral.sh/uv/)** (Mac or Linux):
-
-```bash
-uv tool install git+https://github.com/juliaendrigo/brain
-```
-
-**[pipx](https://pipx.pypa.io)** (Mac or Linux):
-
-```bash
-pipx install git+https://github.com/juliaendrigo/brain
-```
+It's a single Python file with no dependencies. It works on macOS and Linux with Python 3.9 or newer
+(on a Mac, `python3` comes with Apple's command line tools: macOS offers to install them the first time).
 
 **No installer**: download the one file and make it a command:
 
@@ -55,14 +36,26 @@ curl -fsSL https://raw.githubusercontent.com/juliaendrigo/brain/main/brain.py -o
 chmod +x ~/.local/bin/t
 ```
 
-Then type `t` (or `brain`, except with the no-installer way). brain greets you and helps you add your first to-do.
+**[uv](https://docs.astral.sh/uv/)**:
 
-**Updating:** `brew upgrade brain`, `uv tool upgrade brain`, `pipx upgrade brain`, or run the `curl` line
-again. **Uninstalling** leaves your list where it is, in `~/.local/share/brain`.
+```bash
+uv tool install git+https://github.com/juliaendrigo/brain
+```
+
+**[pipx](https://pipx.pypa.io)**:
+
+```bash
+pipx install git+https://github.com/juliaendrigo/brain
+```
+
+Then type `t` (or `brain`, with uv or pipx). brain greets you and helps you add your first to-do.
+
+**Updating:** run the `curl` line again, or `uv tool upgrade brain`, or `pipx upgrade brain`.
+**Uninstalling** leaves your list where it is, in `~/.local/share/brain`.
 
 ## How it works
 
-Your to-dos sit in a 5 sections:
+Your to-dos sit in five sections:
 
 - **working**: what you're on right now. Never more than three.
 - **next**: anything due in the next 7 days, or overdue.
@@ -92,7 +85,7 @@ part of the text.
 
 ### Focus
 
-`f` shows only what you're working on. `s` starts and stops a timer. 
+`f` shows only what you're working on. `s` starts and stops a timer.
 Type a number of minutes and press `s` for a countdown.
 
 ### From the shell
@@ -103,7 +96,7 @@ t ls                         # print the board
 t week                       # what you finished in the last 7 days
 t help                       # every command and key
 t focus                      # start focus mode w/ timer
-t focus 25                   # start focus mode w/ 25' countdown 
+t focus 25                   # start focus mode w/ 25' countdown
 ```
 
 ## Option + arrows in Terminal.app
@@ -122,6 +115,12 @@ Your list lives in `~/.local/share/brain/todos.json`, on your own computer.
   It never overwrites the file.
 - **Two windows:** you can have brain open in two windows, or add from the shell while it's
   open, without losing anything.
+
+## Tests
+
+```bash
+python3 -m unittest discover tests
+```
 
 ## Licence
 
