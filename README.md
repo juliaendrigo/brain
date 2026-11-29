@@ -9,19 +9,7 @@ everything else resting until it's due. Add things in plain words (`call mum ^fr
 work on up to three at a time, and when you need to concentrate, work on them in focus mode
 with a timer or countdown.
 
-```
-▍brain  ● 1 working  ● 3 next  ● 2 idle
-
-working 1
-▍ ● write the report                                  @work  today
-next 3
-  · !! call mum                                       @family  tom
-  · send the form                                  @money  2d late
-  · dentist appointment                               @health  wed
-idle 2
-  · plan hike
-  · buy new ssd                                           @homelab
-```
+<p align="center"><img src=".github/board.svg" alt="brain showing a list: one to-do being worked on, three coming up next and two idle, with tags and due dates on the right" width="100%"></p>
 
 ## Install
 
