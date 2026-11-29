@@ -11,7 +11,7 @@ with a timer or countdown.
 
 <p align="center"><img src=".github/board.svg" alt="brain showing a list: one to-do being worked on, three coming up next and two idle, with tags and due dates on the right" width="100%"></p>
 
-<p align="center"><img src=".github/demo.gif" alt="brain in use: adding a to-do in plain words, ticking one off, the calendar, starting another, a focus countdown, then t ls in the shell" width="100%"></p>
+See it in action: [a 30-second demo](https://juliaendrigo.com/projects/brain).
 
 ## Install
 
