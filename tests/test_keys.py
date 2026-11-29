@@ -45,7 +45,7 @@ class Keys(unittest.TestCase):
             if out: break
         pump(0.1)
         for k in (*keys, "q"):
-            os.write(fd, k.encode()); pump(0.05)
+            os.write(fd, k.encode()); pump(0.3 if k == ESC else 0.05)   # a lone esc, then a key at once, reads as ⌥+key
         for _ in range(250):                               # q should quit promptly
             if os.waitpid(pid, os.WNOHANG)[0]: break
             pump(0.02)
