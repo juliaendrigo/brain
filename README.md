@@ -1,4 +1,4 @@
-<p align="center"><img src=".github/brain1.svg" alt="brain: a calm to-do list for your terminal" width="100%"></p>
+<p align="center"><img src=".github/brain.svg" alt="brain: a calm to-do list for your terminal" width="100%"></p>
 
 # brain
 
