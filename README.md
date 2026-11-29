@@ -9,7 +9,7 @@ everything else resting until it's due. Add things in plain words (`call mum ^fr
 work on up to three at a time, and when you need to concentrate, work on them in focus mode
 with a timer or countdown.
 
-<p align="center"><img src=".github/board.svg" alt="brain showing a list: one to-do being worked on, three coming up next and two idle, with tags and due dates on the right" width="660"></p>
+<p align="center"><img src=".github/board.svg" alt="brain showing a list: one to-do being worked on, three coming up next and two idle, with tags and due dates on the right" width="100%"></p>
 
 ## Install
 
