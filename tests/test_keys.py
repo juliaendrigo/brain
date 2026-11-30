@@ -126,6 +126,19 @@ class Keys(unittest.TestCase):
         self.press("c", RIGHT * 14, ENTER)                                           # a later repeat: left alone
         self.assertEqual((len(saved()), len(done())), (before, 1))
 
+    def test_tick_off_ahead_from_the_calendar(self):
+        sunday = TODAY + timedelta(6 - TODAY.weekday())
+        far = TODAY + timedelta(30)
+        self.todos(item("vacuum", due=sunday.isoformat(), every="sun"),
+                   item("rent", due=far.isoformat(), every="1m"), item("dentist", due=far.isoformat()))
+        saved = lambda: {i["text"]: i for i in json.loads(self.db.read_text()) if i["state"] == "done"}
+        self.press("c", RIGHT * (sunday - TODAY).days, ENTER)                      # this week's repeat: yes
+        self.assertIn("vacuum", saved())
+        self.press("c", *[RIGHT] * 30, ENTER)                                       # a month off: the monthly
+        self.assertNotIn("rent", saved())                                           # repeat (listed first) can't
+        self.press("c", *[RIGHT] * 30, TAB, ENTER)                                  # but the one-off can
+        self.assertIn("dentist", saved())
+
     def test_focus_in_the_shell(self):
         self.todos(item("essay", state="now"))
         self.press("1", args=["focus"])

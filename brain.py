@@ -1196,7 +1196,9 @@ class App:
             if n == self.cpick and len(todo) > 1: put(y, left - 2, "▍", C["accent"])
             ahead = i.get("ghost")                          # a later repeat, not the real one yet
             done = i["state"] == "done"
-            mark, mark_c = ("↻", C["dim"]) if ahead else ("✓", C["done"]) if done else ("·", C["next"])
+            late = not ahead and not done and i.get("due") and i["due"] < today.isoformat()
+            mark, mark_c = (("↻", C["dim"]) if ahead else ("✓", C["done"]) if done
+                            else ("·", C["blocked"]) if late else ("·", C["next"]))
             put(y, left, mark, mark_c)
             put(y, left + 2, ("!" * i["pri"] + " " if hot and not done else "") + i["text"],
                 (C["dim"] if ahead or done else C["pri"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
@@ -1777,6 +1779,10 @@ class App:
             it = todo[min(self.cpick, len(todo) - 1)]
             if it.get("ghost"):
                 self.msg = f"that's a later repeat. tick off the next one, on {short_date(it['due'])}."; return
+            week_end = date.today() + timedelta(6 - date.today().weekday())    # this Monday–Sunday week
+            if (it.get("every") and it["state"] != "done" and it.get("due")
+                    and date.fromisoformat(it["due"]) > week_end):
+                self.msg = "a repeat can be ticked off in its own week."; return
             self.set_state(it, "done")
             todo = self.day_todos(d)
             self.cpick = todo.index(it) if it in todo else min(self.cpick, max(0, len(todo) - 1))
