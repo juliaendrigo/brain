@@ -4,7 +4,7 @@
   t                 open the board
   t buy oat milk ^fri    add a to-do from the shell (quote it if it has * or !)
   t ls              print the board
-  t week            what you finished in the last 7 days (t week 1: the 7 days before)
+  t week            what you finished this week, Monday to Sunday (t week 1: last week)
   t focus           a focus timer right in the shell (t focus 25: a countdown)
                     while it runs: 1 2 3 tick off · ⏎ the first · s pause · q stop
   t setup           make ⌥ + arrows work in Terminal.app
@@ -291,6 +291,26 @@ def next_due(every, base, anchor=None):
     while at(k) <= today: k += 1
     return at(k)
 
+def repeat_dates(it, end):
+    """The later dates of a repeating to-do, after its current due date and up to `end`: what the
+    calendar shows ahead. Same rules as ticking it off (next_due), but from its due date on, so the
+    weeks and months ahead fill in even before the current one is done."""
+    every, start = it.get("every"), it.get("due")
+    if not every or not start: return []
+    base = date.fromisoformat(start)
+    if every in DAYS: n, u = 7, "d"
+    else: n, u = int(every[:-1]), every[-1]
+    day = it.get("anchor") or base.day
+    out, k = [], 1
+    while True:
+        if u == "d": d = base + timedelta(n * k)
+        elif u == "w": d = base + timedelta(7 * n * k)
+        else:
+            d = add_months(base.replace(day=1), k * n * (1 if u == "m" else 12))
+            d = d.replace(day=min(day, calendar.monthrange(d.year, d.month)[1]))
+        if d > end: return out
+        out.append(d); k += 1
+
 def parse(text):
     it = {"id": uuid.uuid4().hex[:8], "created": time.time(), "state": "open",
           "pri": 0, "tags": [], "due": None, "every": None}
@@ -379,9 +399,9 @@ KEYS = [                                                  # (group, [(keys, what
     ('status', [('⏎  space', 'done / not done'), ('→', 'into working'), ('←', 'back to the pile'), ('b', 'blocked'), ('1 2 3', 'priority (again to clear)'), ('Tab  ⇧Tab', 'nest / un-nest'), ('⌥↑ ⌥↓', 'move up / down')]),
     ('add & edit', [('a', 'add'), ('A', 'add inside'), ('e', 'edit'), ('⌫  x', 'drop'), ('u  r', 'undo / redo'), ('/', 'find  (@tag: a tag)')]),
     ('when adding', [('! !! !!!', 'priority'), ('@word', 'tag'), ('^fri ^tom ^3d', 'due'), ('^5 ^5/12 ^5/12/27', 'a date'), ('^eom ^eoy ^eojul', 'end of month / year'), ('*weekly *mon *2w', 'repeats')]),
-    ('views', [('t', 'home'), ('f', 'focus'), ('c', 'calendar'), ('w', 'last 7 days  (← →)'), ('?', 'keys'), ('esc', 'back'), ('q', 'quit')]),
+    ('views', [('t', 'home'), ('f', 'focus'), ('c', 'calendar'), ('w', 'this week  (← →)'), ('?', 'keys'), ('esc', 'back'), ('q', 'quit')]),
     ('in focus', [('↑ ↓', 'pick (the pink bar)'), ('⏎ ← b e', 'as on the board'), ('⌥↑ ⌥↓', 'move up / down'), ('s', 'timer: start / pause'), ('25 then s', 'countdown, in minutes'), ('0', 'reset the timer')]),
-    ('in calendar', [('← → ↑ ↓', 'a day / a week'), ('⌥ + arrows', 'move the to-do'), ('Tab', 'pick a to-do'), ('[ ]', 'month'), ('.', 'today'), ('a', 'add on that day')]),
+    ('in calendar', [('← → ↑ ↓', 'a day / a week'), ('Tab', 'pick a to-do'), ('⏎  space', 'done / not done'), ('⌥ + arrows', 'move the to-do'), ('[ ]', 'month'), ('.', 'today'), ('a', 'add on that day')]),
 ]
 if GOALS_ON: KEYS[4][1].insert(4, ("g", "goals"))
 
@@ -410,7 +430,7 @@ def by_hand(sec):
 
 def board(items, flt=""):
     """Rows: ("h", section, count, 0) headers and ("i", section, item, depth) items."""
-    week, ids = time.time() - 7 * 86400, {i["id"] for i in items}
+    today, ids = time.mktime(date.today().timetuple()), {i["id"] for i in items}   # done shows only today's
     terms = flt.split()
     def hit(f):                                           # every word must match; @word only that exact tag
         text, tags = (f["text"] + " " + " ".join(f["tags"])).lower(), [t.lower() for t in f["tags"]]
@@ -424,7 +444,7 @@ def board(items, flt=""):
     rows = []
     for sec in ORDER:
         group = [i for i in items if i.get("parent") not in ids and section(i) == sec
-                 and (sec != "done" or i.get("done_at", 0) > week) and (not flt or match(i))]
+                 and (sec != "done" or i.get("done_at", 0) >= today) and (not flt or match(i))]
         group.sort(key=by_hand(sec))
         if group: rows.append(("h", sec, len(group), 0))
         for i in group: rows += nest(i, sec, 0)
@@ -451,8 +471,8 @@ def hint(it, sec):
 
 
 def week_lines(items, back=0, goals=()):
-    """The look-back for one week (back=0 this week, 1 last week…): lines of (text, kind) parts."""
-    end = date.today() - timedelta(7 * back); start = end - timedelta(6)
+    """The look-back for one week, Monday to Sunday (back=0 this week, 1 last week…): lines of (text, kind) parts."""
+    start = date.today() - timedelta(date.today().weekday() + 7 * back); end = start + timedelta(6)
     lo, hi = time.mktime(start.timetuple()), time.mktime((end + timedelta(1)).timetuple())
     done = sorted((i for i in items if i["state"] == "done" and lo <= i.get("done_at", 0) < hi),
                   key=lambda i: i["done_at"])
@@ -1131,8 +1151,14 @@ class App:
         """Month grid. Days with to-dos get a dot; the selected day's to-dos are listed underneath."""
         C, d, today = self.C, self.day, date.today()
         due = {}
+        month_end = date(d.year, d.month, calendar.monthrange(d.year, d.month)[1])
         for i in self.items:
-            if i.get("due") and i["state"] != "done": due.setdefault(i["due"], []).append(i)
+            if i.get("due") and i["state"] != "done":
+                due.setdefault(i["due"], []).append(i)
+                for r in repeat_dates(i, month_end):           # its later repeats this month, from today on
+                    if r >= today: due.setdefault(r.isoformat(), []).append(i)
+            elif i["state"] == "done" and i.get("done_at"):   # ticked off: on the day it was done
+                due.setdefault(date.fromtimestamp(i["done_at"]).isoformat(), []).append(i)
         cw = 5                                              # cell width
         gw = cw * 7; left = max(2, (w - gw) // 2)
         title = f"{calendar.month_name[d.month].lower()} {d.year}"
@@ -1152,10 +1178,11 @@ class App:
                 if day == d: attr = curses.A_REVERSE | (C["pink"] if day == today else 0)
                 put(y, x + 1, f"{day.day:>2}", attr)
                 if items:
-                    late = day < today
-                    hot = any(i["pri"] for i in items)
-                    dot = "•" if day == d else "⦁"                # the mid-size spot (between • and ●); the small one beside the highlight
-                    put(y, x + 3, dot, C["blocked"] if late else C["pri"] if hot else C["next"])
+                    open_ = [i for i in items if i["state"] != "done"]
+                    late = day < today and any(i["due"] == day.isoformat() for i in open_)
+                    hot = any(i["pri"] for i in open_)
+                    colour = C["done"] if not open_ else C["blocked"] if late else C["pri"] if hot else C["next"]
+                    put(y, x + 3, "•", colour)
             y += 1
         # the selected day
         y += 1
@@ -1163,13 +1190,19 @@ class App:
         put(y, left, label, C["accent"] | curses.A_BOLD); y += 1
         todo = self.day_todos(d)
         self.cpick = max(0, min(self.cpick, len(todo) - 1))
-        if not todo: put(y, left, "nothing due.", C["dim"])
+        if not todo: put(y, left, "nothing on this day.", C["dim"])
         for n, i in enumerate(todo[:max(1, h - y - 3)]):
             hot = i["pri"] > 0
             if n == self.cpick and len(todo) > 1: put(y, left - 2, "▍", C["accent"])
-            put(y, left, "·", C["next"])
-            put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], (C["pri"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
-        foot = "←→↑↓ day  ⌥←→↑↓ move  tab pick  [ ] month  t home  f focus  w week  ? keys"
+            ahead = i.get("ghost")                          # a later repeat, not the real one yet
+            done = i["state"] == "done"
+            late = not ahead and not done and i.get("due") and i["due"] < today.isoformat()
+            mark, mark_c = (("↻", C["dim"]) if ahead else ("✓", C["done"]) if done
+                            else ("·", C["blocked"]) if late else ("·", C["next"]))
+            put(y, left, mark, mark_c)
+            put(y, left + 2, ("!" * i["pri"] + " " if hot and not done else "") + i["text"],
+                (C["dim"] if ahead or done else C["pri"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
+        foot = "←→↑↓ day  tab pick  ⏎ done  ⌥←→↑↓ move  [ ] month  t home  f focus  w week  ? keys"
         put(h - 1, 2, self.msg or bar(foot, w), C["accent"] if self.msg else C["dim"])
         self.scr.refresh()
 
@@ -1481,9 +1514,17 @@ class App:
         if gid in ids: self.gcur = ids.index(gid)
 
     def day_todos(self, d):
-        """The open to-dos due on day d, most pressing first (the list under the calendar)."""
-        return sorted((i for i in self.items if i.get("due") == d.isoformat() and i["state"] != "done"),
+        """The open to-dos due on day d, most pressing first (the list under the calendar), then any
+        repeating to-do whose later repeat falls that day (marked "ghost": shown, not movable), then
+        what was ticked off that day."""
+        real = sorted((i for i in self.items if i.get("due") == d.isoformat() and i["state"] != "done"),
                       key=lambda i: (-i["pri"], i["created"]))
+        ahead = [{**i, "ghost": True} for i in self.items   # (a missed one is just late, on its own date)
+                 if d >= date.today() and i["state"] != "done" and d in repeat_dates(i, d)]
+        done = [i for i in self.items if i["state"] == "done" and i.get("done_at")
+                and date.fromtimestamp(i["done_at"]) == d]       # ticked off that day
+        return (real + sorted(ahead, key=lambda i: (-i["pri"], i["created"]))
+                + sorted(done, key=lambda i: i["done_at"]))
 
     def logo(self, top, label=None, art=LOGO, word="brain", word_attr=None):
         """Draw the brain centred at row `top`; returns the row below it, or `top` if it doesn't fit."""
@@ -1726,10 +1767,25 @@ class App:
         if k in step:                                      # ⌥ + arrow: move the picked to-do a day / a week
             if not todo: self.msg = "nothing due that day to move."; return
             it = todo[min(self.cpick, len(todo) - 1)]
+            if it.get("ghost"):
+                self.msg = f"that's a later repeat. move the next one, on {short_date(it['due'])}."; return
             self.snap(); self.day = d + timedelta(step[k]); it["due"] = self.day.isoformat()
             if it["state"] == "now": it["state"] = "open"; it.pop("now_at", None)   # a new day: no longer working
             self.commit(); self.cpick = self.day_todos(self.day).index(it)
             self.msg = f"moved to {short_date(it['due'])}. u to undo."
+            return
+        if k in (" ", "\n", "\r", curses.KEY_ENTER):      # ⏎ space: done / not done, as on the board
+            if not todo: self.msg = "nothing on this day."; return
+            it = todo[min(self.cpick, len(todo) - 1)]
+            if it.get("ghost"):
+                self.msg = f"that's a later repeat. tick off the next one, on {short_date(it['due'])}."; return
+            week_end = date.today() + timedelta(6 - date.today().weekday())    # this Monday–Sunday week
+            if (it.get("every") and it["state"] != "done" and it.get("due")
+                    and date.fromisoformat(it["due"]) > week_end):
+                self.msg = "a repeat can be ticked off in its own week."; return
+            self.set_state(it, "done")
+            todo = self.day_todos(d)
+            self.cpick = todo.index(it) if it in todo else min(self.cpick, max(0, len(todo) - 1))
             return
         if k in ("\t", curses.KEY_BTAB):                  # pick the next / previous to-do of the day
             if todo: self.cpick = (self.cpick + (1 if k == "\t" else -1)) % len(todo)
