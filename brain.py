@@ -401,7 +401,7 @@ KEYS = [                                                  # (group, [(keys, what
     ('when adding', [('! !! !!!', 'priority'), ('@word', 'tag'), ('^fri ^tom ^3d', 'due'), ('^5 ^5/12 ^5/12/27', 'a date'), ('^eom ^eoy ^eojul', 'end of month / year'), ('*weekly *mon *2w', 'repeats')]),
     ('views', [('t', 'home'), ('f', 'focus'), ('c', 'calendar'), ('w', 'this week  (← →)'), ('?', 'keys'), ('esc', 'back'), ('q', 'quit')]),
     ('in focus', [('↑ ↓', 'pick (the pink bar)'), ('⏎ ← b e', 'as on the board'), ('⌥↑ ⌥↓', 'move up / down'), ('s', 'timer: start / pause'), ('25 then s', 'countdown, in minutes'), ('0', 'reset the timer')]),
-    ('in calendar', [('← → ↑ ↓', 'a day / a week'), ('⌥ + arrows', 'move the to-do'), ('Tab', 'pick a to-do'), ('[ ]', 'month'), ('.', 'today'), ('a', 'add on that day')]),
+    ('in calendar', [('← → ↑ ↓', 'a day / a week'), ('Tab', 'pick a to-do'), ('⏎  space', 'done / not done'), ('⌥ + arrows', 'move the to-do'), ('[ ]', 'month'), ('.', 'today'), ('a', 'add on that day')]),
 ]
 if GOALS_ON: KEYS[4][1].insert(4, ("g", "goals"))
 
@@ -1157,6 +1157,8 @@ class App:
                 due.setdefault(i["due"], []).append(i)
                 for r in repeat_dates(i, month_end):           # its later repeats this month
                     due.setdefault(r.isoformat(), []).append(i)
+            elif i["state"] == "done" and i.get("done_at"):   # ticked off: on the day it was done
+                due.setdefault(date.fromtimestamp(i["done_at"]).isoformat(), []).append(i)
         cw = 5                                              # cell width
         gw = cw * 7; left = max(2, (w - gw) // 2)
         title = f"{calendar.month_name[d.month].lower()} {d.year}"
@@ -1176,10 +1178,11 @@ class App:
                 if day == d: attr = curses.A_REVERSE | (C["pink"] if day == today else 0)
                 put(y, x + 1, f"{day.day:>2}", attr)
                 if items:
-                    late = day < today and any(i["due"] == day.isoformat() for i in items)
-                    hot = any(i["pri"] for i in items)
-                    dot = "•" if day == d else "⦁"                # the mid-size spot (between • and ●); the small one beside the highlight
-                    put(y, x + 3, dot, C["blocked"] if late else C["pri"] if hot else C["next"])
+                    open_ = [i for i in items if i["state"] != "done"]
+                    late = day < today and any(i["due"] == day.isoformat() for i in open_)
+                    hot = any(i["pri"] for i in open_)
+                    colour = C["done"] if not open_ else C["blocked"] if late else C["pri"] if hot else C["next"]
+                    put(y, x + 3, "•", colour)
             y += 1
         # the selected day
         y += 1
@@ -1187,15 +1190,17 @@ class App:
         put(y, left, label, C["accent"] | curses.A_BOLD); y += 1
         todo = self.day_todos(d)
         self.cpick = max(0, min(self.cpick, len(todo) - 1))
-        if not todo: put(y, left, "nothing due.", C["dim"])
+        if not todo: put(y, left, "nothing on this day.", C["dim"])
         for n, i in enumerate(todo[:max(1, h - y - 3)]):
             hot = i["pri"] > 0
             if n == self.cpick and len(todo) > 1: put(y, left - 2, "▍", C["accent"])
             ahead = i.get("ghost")                          # a later repeat, not the real one yet
-            put(y, left, "↻" if ahead else "·", C["dim"] if ahead else C["next"])
-            put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"],
-                (C["dim"] if ahead else C["pri"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
-        foot = "←→↑↓ day  ⌥←→↑↓ move  tab pick  [ ] month  t home  f focus  w week  ? keys"
+            done = i["state"] == "done"
+            mark, mark_c = ("↻", C["dim"]) if ahead else ("✓", C["done"]) if done else ("·", C["next"])
+            put(y, left, mark, mark_c)
+            put(y, left + 2, ("!" * i["pri"] + " " if hot and not done else "") + i["text"],
+                (C["dim"] if ahead or done else C["pri"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
+        foot = "←→↑↓ day  tab pick  ⏎ done  ⌥←→↑↓ move  [ ] month  t home  f focus  w week  ? keys"
         put(h - 1, 2, self.msg or bar(foot, w), C["accent"] if self.msg else C["dim"])
         self.scr.refresh()
 
@@ -1508,12 +1513,16 @@ class App:
 
     def day_todos(self, d):
         """The open to-dos due on day d, most pressing first (the list under the calendar), then any
-        repeating to-do whose later repeat falls that day (marked "ghost": shown, not movable)."""
+        repeating to-do whose later repeat falls that day (marked "ghost": shown, not movable), then
+        what was ticked off that day."""
         real = sorted((i for i in self.items if i.get("due") == d.isoformat() and i["state"] != "done"),
                       key=lambda i: (-i["pri"], i["created"]))
         ahead = [{**i, "ghost": True} for i in self.items
                  if i["state"] != "done" and d in repeat_dates(i, d)]
-        return real + sorted(ahead, key=lambda i: (-i["pri"], i["created"]))
+        done = [i for i in self.items if i["state"] == "done" and i.get("done_at")
+                and date.fromtimestamp(i["done_at"]) == d]       # ticked off that day
+        return (real + sorted(ahead, key=lambda i: (-i["pri"], i["created"]))
+                + sorted(done, key=lambda i: i["done_at"]))
 
     def logo(self, top, label=None, art=LOGO, word="brain", word_attr=None):
         """Draw the brain centred at row `top`; returns the row below it, or `top` if it doesn't fit."""
@@ -1762,6 +1771,15 @@ class App:
             if it["state"] == "now": it["state"] = "open"; it.pop("now_at", None)   # a new day: no longer working
             self.commit(); self.cpick = self.day_todos(self.day).index(it)
             self.msg = f"moved to {short_date(it['due'])}. u to undo."
+            return
+        if k in (" ", "\n", "\r", curses.KEY_ENTER):      # ⏎ space: done / not done, as on the board
+            if not todo: self.msg = "nothing on this day."; return
+            it = todo[min(self.cpick, len(todo) - 1)]
+            if it.get("ghost"):
+                self.msg = f"that's a later repeat. tick off the next one, on {short_date(it['due'])}."; return
+            self.set_state(it, "done")
+            todo = self.day_todos(d)
+            self.cpick = todo.index(it) if it in todo else min(self.cpick, max(0, len(todo) - 1))
             return
         if k in ("\t", curses.KEY_BTAB):                  # pick the next / previous to-do of the day
             if todo: self.cpick = (self.cpick + (1 if k == "\t" else -1)) % len(todo)

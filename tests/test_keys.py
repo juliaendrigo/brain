@@ -114,6 +114,18 @@ class Keys(unittest.TestCase):
         self.assertEqual(t["essay"]["state"], "done")                               # ⏎ in focus
         self.assertEqual((t["bins"]["due"], t["dentist"]["due"]), (tom, tom))       # ⌥→ moved it; a added there
 
+    def test_tick_off_from_the_calendar(self):
+        self.todos(item("bins", due=TODAY.isoformat(), every="1w"), item("form", due=TODAY.isoformat()))
+        saved = lambda: json.loads(self.db.read_text())
+        done = lambda: [i["text"] for i in saved() if i["state"] == "done"]
+        self.press("c", ENTER)                                                       # ⏎ ticks off the picked one
+        self.assertEqual(len(done()), 1)
+        self.press("c", ENTER, ENTER)                                                # ⏎ again: back on, then off
+        self.assertEqual(len(done()), 1)
+        before = len(saved())
+        self.press("c", RIGHT * 14, ENTER)                                           # a later repeat: left alone
+        self.assertEqual((len(saved()), len(done())), (before, 1))
+
     def test_focus_in_the_shell(self):
         self.todos(item("essay", state="now"))
         self.press("1", args=["focus"])
