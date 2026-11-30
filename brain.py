@@ -1155,8 +1155,8 @@ class App:
         for i in self.items:
             if i.get("due") and i["state"] != "done":
                 due.setdefault(i["due"], []).append(i)
-                for r in repeat_dates(i, month_end):           # its later repeats this month
-                    due.setdefault(r.isoformat(), []).append(i)
+                for r in repeat_dates(i, month_end):           # its later repeats this month, from today on
+                    if r >= today: due.setdefault(r.isoformat(), []).append(i)
             elif i["state"] == "done" and i.get("done_at"):   # ticked off: on the day it was done
                 due.setdefault(date.fromtimestamp(i["done_at"]).isoformat(), []).append(i)
         cw = 5                                              # cell width
@@ -1517,8 +1517,8 @@ class App:
         what was ticked off that day."""
         real = sorted((i for i in self.items if i.get("due") == d.isoformat() and i["state"] != "done"),
                       key=lambda i: (-i["pri"], i["created"]))
-        ahead = [{**i, "ghost": True} for i in self.items
-                 if i["state"] != "done" and d in repeat_dates(i, d)]
+        ahead = [{**i, "ghost": True} for i in self.items   # (a missed one is just late, on its own date)
+                 if d >= date.today() and i["state"] != "done" and d in repeat_dates(i, d)]
         done = [i for i in self.items if i["state"] == "done" and i.get("done_at")
                 and date.fromtimestamp(i["done_at"]) == d]       # ticked off that day
         return (real + sorted(ahead, key=lambda i: (-i["pri"], i["created"]))
