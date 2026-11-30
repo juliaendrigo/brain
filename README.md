@@ -51,10 +51,10 @@ Your to-dos sit in five sections:
 - **next**: anything due in the next 7 days, or overdue.
 - **blocked**: waiting on something.
 - **idle**: everything else, at peace until it's due.
-- **done**: ticked off this week.
+- **done**: ticked off today.
 
 `a` adds, `⏎` ticks off, `→` starts working on it, `⌥↑` `⌥↓` move it, `/` searches,
-`c` opens the calendar, `f` is focus mode, `w` looks back at the last 7 days.
+`c` opens the calendar, `f` is focus mode, `w` looks back at this week (Monday to Sunday).
 `?` shows every key (scroll it with the arrows); every page's bottom bar shows the keys to the others.
 
 ### Adding
@@ -83,7 +83,7 @@ Type a number of minutes and press `s` for a countdown.
 ```bash
 t 'water plants *weekly'     # add (quote it if it has * or !)
 t ls                         # print the board
-t week                       # what you finished in the last 7 days
+t week                       # what you finished this week (Mon–Sun)
 t help                       # every command and key
 t focus                      # start focus mode w/ timer
 t focus 25                   # start focus mode w/ 25' countdown

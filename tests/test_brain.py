@@ -67,9 +67,10 @@ class Dates(unittest.TestCase):
         self.assertEqual(brain.unread("a ^wedding *sometimes ^fri"), ["^wedding", "*sometimes"])
 
     def test_board(self):
-        now = time.time()
+        now = time.mktime(brain.date.today().timetuple()) + 9 * 3600    # 9am on the frozen today
         items = [item("idle", due="2026-12-20"), item("tom", due="2026-12-03"), item("late", due="2026-11-30"),
                  item("on", state="now"), item("done", state="done", done_at=now),
+                 item("yesterday", state="done", done_at=now - 86400),      # done shows only today's
                  item("old", state="done", done_at=now - 8 * 86400), item("urgent", pri=3),
                  item("kid", parent="idle", tags=["shop"])]
         shape = [(r[1], r[2]) if r[0] == "h" else r[2]["text"] for r in brain.board(items)]

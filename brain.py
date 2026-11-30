@@ -4,7 +4,7 @@
   t                 open the board
   t buy oat milk ^fri    add a to-do from the shell (quote it if it has * or !)
   t ls              print the board
-  t week            what you finished in the last 7 days (t week 1: the 7 days before)
+  t week            what you finished this week, Monday to Sunday (t week 1: last week)
   t focus           a focus timer right in the shell (t focus 25: a countdown)
                     while it runs: 1 2 3 tick off · ⏎ the first · s pause · q stop
   t setup           make ⌥ + arrows work in Terminal.app
@@ -379,7 +379,7 @@ KEYS = [                                                  # (group, [(keys, what
     ('status', [('⏎  space', 'done / not done'), ('→', 'into working'), ('←', 'back to the pile'), ('b', 'blocked'), ('1 2 3', 'priority (again to clear)'), ('Tab  ⇧Tab', 'nest / un-nest'), ('⌥↑ ⌥↓', 'move up / down')]),
     ('add & edit', [('a', 'add'), ('A', 'add inside'), ('e', 'edit'), ('⌫  x', 'drop'), ('u  r', 'undo / redo'), ('/', 'find  (@tag: a tag)')]),
     ('when adding', [('! !! !!!', 'priority'), ('@word', 'tag'), ('^fri ^tom ^3d', 'due'), ('^5 ^5/12 ^5/12/27', 'a date'), ('^eom ^eoy ^eojul', 'end of month / year'), ('*weekly *mon *2w', 'repeats')]),
-    ('views', [('t', 'home'), ('f', 'focus'), ('c', 'calendar'), ('w', 'last 7 days  (← →)'), ('?', 'keys'), ('esc', 'back'), ('q', 'quit')]),
+    ('views', [('t', 'home'), ('f', 'focus'), ('c', 'calendar'), ('w', 'this week  (← →)'), ('?', 'keys'), ('esc', 'back'), ('q', 'quit')]),
     ('in focus', [('↑ ↓', 'pick (the pink bar)'), ('⏎ ← b e', 'as on the board'), ('⌥↑ ⌥↓', 'move up / down'), ('s', 'timer: start / pause'), ('25 then s', 'countdown, in minutes'), ('0', 'reset the timer')]),
     ('in calendar', [('← → ↑ ↓', 'a day / a week'), ('⌥ + arrows', 'move the to-do'), ('Tab', 'pick a to-do'), ('[ ]', 'month'), ('.', 'today'), ('a', 'add on that day')]),
 ]
@@ -410,7 +410,7 @@ def by_hand(sec):
 
 def board(items, flt=""):
     """Rows: ("h", section, count, 0) headers and ("i", section, item, depth) items."""
-    week, ids = time.time() - 7 * 86400, {i["id"] for i in items}
+    today, ids = time.mktime(date.today().timetuple()), {i["id"] for i in items}   # done shows only today's
     terms = flt.split()
     def hit(f):                                           # every word must match; @word only that exact tag
         text, tags = (f["text"] + " " + " ".join(f["tags"])).lower(), [t.lower() for t in f["tags"]]
@@ -424,7 +424,7 @@ def board(items, flt=""):
     rows = []
     for sec in ORDER:
         group = [i for i in items if i.get("parent") not in ids and section(i) == sec
-                 and (sec != "done" or i.get("done_at", 0) > week) and (not flt or match(i))]
+                 and (sec != "done" or i.get("done_at", 0) >= today) and (not flt or match(i))]
         group.sort(key=by_hand(sec))
         if group: rows.append(("h", sec, len(group), 0))
         for i in group: rows += nest(i, sec, 0)
@@ -451,8 +451,8 @@ def hint(it, sec):
 
 
 def week_lines(items, back=0, goals=()):
-    """The look-back for one week (back=0 this week, 1 last week…): lines of (text, kind) parts."""
-    end = date.today() - timedelta(7 * back); start = end - timedelta(6)
+    """The look-back for one week, Monday to Sunday (back=0 this week, 1 last week…): lines of (text, kind) parts."""
+    start = date.today() - timedelta(date.today().weekday() + 7 * back); end = start + timedelta(6)
     lo, hi = time.mktime(start.timetuple()), time.mktime((end + timedelta(1)).timetuple())
     done = sorted((i for i in items if i["state"] == "done" and lo <= i.get("done_at", 0) < hi),
                   key=lambda i: i["done_at"])
