@@ -11,6 +11,8 @@ with a timer or countdown.
 
 <p align="center"><img src=".github/board.svg" alt="brain showing a list: one to-do being worked on, three coming up next and two idle, with tags and due dates on the right" width="100%"></p>
 
+See it in action: [a 30-second demo](https://juliaendrigo.com/projects/brain).
+
 ## Install
 
 It's a single Python file with no dependencies. It works on macOS and Linux with Python 3.9 or newer
