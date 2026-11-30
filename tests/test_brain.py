@@ -58,6 +58,23 @@ class Dates(unittest.TestCase):
         for every in ["1d", "2w", "1m", "1y", "mon", "wed"]:
             self.assertGreater(brain.next_due(every, D(2025, 1, 31)), D(2026, 12, 2))
 
+    def test_repeat_dates_ahead(self):
+        """The calendar shows a repeat's later dates, from its due date on (not only the next one)."""
+        end = D(2027, 1, 31)
+        weekly = item("bins", every="1w", due="2026-12-04")
+        self.assertEqual(brain.repeat_dates(weekly, D(2026, 12, 31)),
+                         [D(2026, 12, 11), D(2026, 12, 18), D(2026, 12, 25)])
+        mondays = item("gym", every="mon", due="2026-12-07")
+        self.assertEqual(brain.repeat_dates(mondays, D(2026, 12, 28))[-1], D(2026, 12, 28))
+        fortnight = item("plants", every="2w", due="2026-12-02")
+        self.assertEqual(brain.repeat_dates(fortnight, D(2026, 12, 31)), [D(2026, 12, 16), D(2026, 12, 30)])
+        rent = item("rent", every="1m", due="2026-12-31", anchor=31)     # a 31st: Feb 28th, back to the 31st
+        self.assertEqual(brain.repeat_dates(rent, D(2027, 3, 31)), [D(2027, 1, 31), D(2027, 2, 28), D(2027, 3, 31)])
+        late = item("form", every="1w", due="2026-11-25")                # overdue: the weeks after still show
+        self.assertIn(D(2026, 12, 9), brain.repeat_dates(late, end))
+        self.assertEqual(brain.repeat_dates(item("once", due="2026-12-04"), end), [])
+        self.assertEqual(brain.repeat_dates(item("no date", every="1w"), end), [])
+
     def test_parse(self):
         it = brain.parse("call mum ^fri @Family !!")
         self.assertEqual((it["text"], it["pri"], it["tags"], it["due"]), ("call mum", 2, ["family"], "2026-12-04"))

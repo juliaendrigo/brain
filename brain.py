@@ -291,6 +291,26 @@ def next_due(every, base, anchor=None):
     while at(k) <= today: k += 1
     return at(k)
 
+def repeat_dates(it, end):
+    """The later dates of a repeating to-do, after its current due date and up to `end`: what the
+    calendar shows ahead. Same rules as ticking it off (next_due), but from its due date on, so the
+    weeks and months ahead fill in even before the current one is done."""
+    every, start = it.get("every"), it.get("due")
+    if not every or not start: return []
+    base = date.fromisoformat(start)
+    if every in DAYS: n, u = 7, "d"
+    else: n, u = int(every[:-1]), every[-1]
+    day = it.get("anchor") or base.day
+    out, k = [], 1
+    while True:
+        if u == "d": d = base + timedelta(n * k)
+        elif u == "w": d = base + timedelta(7 * n * k)
+        else:
+            d = add_months(base.replace(day=1), k * n * (1 if u == "m" else 12))
+            d = d.replace(day=min(day, calendar.monthrange(d.year, d.month)[1]))
+        if d > end: return out
+        out.append(d); k += 1
+
 def parse(text):
     it = {"id": uuid.uuid4().hex[:8], "created": time.time(), "state": "open",
           "pri": 0, "tags": [], "due": None, "every": None}
@@ -1131,8 +1151,12 @@ class App:
         """Month grid. Days with to-dos get a dot; the selected day's to-dos are listed underneath."""
         C, d, today = self.C, self.day, date.today()
         due = {}
+        month_end = date(d.year, d.month, calendar.monthrange(d.year, d.month)[1])
         for i in self.items:
-            if i.get("due") and i["state"] != "done": due.setdefault(i["due"], []).append(i)
+            if i.get("due") and i["state"] != "done":
+                due.setdefault(i["due"], []).append(i)
+                for r in repeat_dates(i, month_end):           # its later repeats this month
+                    due.setdefault(r.isoformat(), []).append(i)
         cw = 5                                              # cell width
         gw = cw * 7; left = max(2, (w - gw) // 2)
         title = f"{calendar.month_name[d.month].lower()} {d.year}"
@@ -1152,7 +1176,7 @@ class App:
                 if day == d: attr = curses.A_REVERSE | (C["pink"] if day == today else 0)
                 put(y, x + 1, f"{day.day:>2}", attr)
                 if items:
-                    late = day < today
+                    late = day < today and any(i["due"] == day.isoformat() for i in items)
                     hot = any(i["pri"] for i in items)
                     dot = "•" if day == d else "⦁"                # the mid-size spot (between • and ●); the small one beside the highlight
                     put(y, x + 3, dot, C["blocked"] if late else C["pri"] if hot else C["next"])
@@ -1167,8 +1191,10 @@ class App:
         for n, i in enumerate(todo[:max(1, h - y - 3)]):
             hot = i["pri"] > 0
             if n == self.cpick and len(todo) > 1: put(y, left - 2, "▍", C["accent"])
-            put(y, left, "·", C["next"])
-            put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"], (C["pri"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
+            ahead = i.get("ghost")                          # a later repeat, not the real one yet
+            put(y, left, "↻" if ahead else "·", C["dim"] if ahead else C["next"])
+            put(y, left + 2, ("!" * i["pri"] + " " if hot else "") + i["text"],
+                (C["dim"] if ahead else C["pri"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
         foot = "←→↑↓ day  ⌥←→↑↓ move  tab pick  [ ] month  t home  f focus  w week  ? keys"
         put(h - 1, 2, self.msg or bar(foot, w), C["accent"] if self.msg else C["dim"])
         self.scr.refresh()
@@ -1481,9 +1507,13 @@ class App:
         if gid in ids: self.gcur = ids.index(gid)
 
     def day_todos(self, d):
-        """The open to-dos due on day d, most pressing first (the list under the calendar)."""
-        return sorted((i for i in self.items if i.get("due") == d.isoformat() and i["state"] != "done"),
+        """The open to-dos due on day d, most pressing first (the list under the calendar), then any
+        repeating to-do whose later repeat falls that day (marked "ghost": shown, not movable)."""
+        real = sorted((i for i in self.items if i.get("due") == d.isoformat() and i["state"] != "done"),
                       key=lambda i: (-i["pri"], i["created"]))
+        ahead = [{**i, "ghost": True} for i in self.items
+                 if i["state"] != "done" and d in repeat_dates(i, d)]
+        return real + sorted(ahead, key=lambda i: (-i["pri"], i["created"]))
 
     def logo(self, top, label=None, art=LOGO, word="brain", word_attr=None):
         """Draw the brain centred at row `top`; returns the row below it, or `top` if it doesn't fit."""
@@ -1726,6 +1756,8 @@ class App:
         if k in step:                                      # ⌥ + arrow: move the picked to-do a day / a week
             if not todo: self.msg = "nothing due that day to move."; return
             it = todo[min(self.cpick, len(todo) - 1)]
+            if it.get("ghost"):
+                self.msg = f"that's a later repeat. move the next one, on {short_date(it['due'])}."; return
             self.snap(); self.day = d + timedelta(step[k]); it["due"] = self.day.isoformat()
             if it["state"] == "now": it["state"] = "open"; it.pop("now_at", None)   # a new day: no longer working
             self.commit(); self.cpick = self.day_todos(self.day).index(it)
