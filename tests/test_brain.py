@@ -58,6 +58,13 @@ class Dates(unittest.TestCase):
         for every in ["1d", "2w", "1m", "1y", "mon", "wed"]:
             self.assertGreater(brain.next_due(every, D(2025, 1, 31)), D(2026, 12, 2))
 
+    def test_weekday_repeat_due_on_another_day(self):
+        """^tue *mon: the weeks ahead show on Mondays, where ticking it off puts the next one."""
+        it = item("call", every="mon", due="2026-12-01")                  # a Tuesday
+        self.assertEqual(brain.repeat_dates(it, D(2026, 12, 21)), [D(2026, 12, 7), D(2026, 12, 14), D(2026, 12, 21)])
+        self.assertEqual(brain.first_due("fri", D(2026, 12, 3)), D(2026, 12, 4))   # from a picked day
+        self.assertEqual(brain.first_due("1w", D(2026, 12, 3)), D(2026, 12, 3))
+
     def test_repeat_dates_ahead(self):
         """The calendar shows a repeat's later dates, from its due date on (not only the next one)."""
         end = D(2027, 1, 31)
@@ -140,7 +147,7 @@ class Logo(unittest.TestCase):
 class Storage(unittest.TestCase):
     def setUp(self):
         self.d = Path(tempfile.mkdtemp()) / "brain"
-        for name, f in [("DB", "todos.json"), ("BACKUPS", "backups"), ("GOALS", "goals.json")]:
+        for name, f in [("DB", "todos.json"), ("BACKUPS", "backups")]:
             p = mock.patch.object(brain, name, str(self.d / f)); p.start(); self.addCleanup(p.stop)
 
     def test_round_trip_and_no_temp_files(self):
@@ -156,6 +163,15 @@ class Storage(unittest.TestCase):
             (self.d / "todos.json").write_bytes(bad)
             with self.assertRaises(brain.Damaged): brain.load()
             self.assertEqual((self.d / "todos.json").read_bytes(), bad)
+
+    def test_damaged_while_open_is_not_saved_over(self):
+        """A list that breaks while brain is open (a bad hand edit): commit leaves it alone."""
+        self.d.mkdir(); (self.d / "todos.json").write_bytes(b"{half")
+        app = brain.App.__new__(brain.App)
+        app.items, app.undo, app.redo, app.msg, app.flt = [item("new")], [], [], "", ""
+        brain.App.commit(app)
+        self.assertEqual((self.d / "todos.json").read_bytes(), b"{half")
+        self.assertIn("won't save over it", app.msg)
 
     def test_backups(self):
         (self.d / "backups").mkdir(parents=True)

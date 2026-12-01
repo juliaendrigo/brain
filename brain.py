@@ -23,12 +23,6 @@ import calendar, collections, curses, json, os, random, re, shutil, signal, sys,
 from datetime import date, timedelta
 
 DB = os.path.expanduser("~/.local/share/brain/todos.json")
-GOALS = os.path.join(os.path.dirname(DB), "goals.json")
-# Goals are parked: the code and ~/.local/share/brain/goals.json stay, but nothing shows them.
-# Set to True to bring them back (g opens them, t goals, goals in the week look-back, keys page).
-# How they worked: each goal has a @tag; to-dos with that tag count towards it. On the goals page the
-# board's keys apply: a adds a goal, A a to-do inside it, ⏎ achieved, → its to-dos (← back), e, ⌫, K J, u.
-GOALS_ON = False
 
 HISTORY = os.path.join(os.path.dirname(DB), "history.json")    # undo / redo, kept between runs
 BACKUPS = os.path.join(os.path.dirname(DB), "backups")          # one copy per day, the last 7 kept
@@ -182,39 +176,6 @@ def save(items):
     write_json(DB, items, indent=1)
 
 
-def load_goals():
-    """Goals (parked). A damaged goals file gives None, and is then never written over."""
-    try:
-        with open(GOALS) as f: goals = json.load(f)
-    except FileNotFoundError: return []
-    except (json.JSONDecodeError, UnicodeDecodeError): return None
-    return goals if isinstance(goals, list) else None
-
-def save_goals(goals):
-    write_json(GOALS, goals, indent=1)
-
-def parse_goal(text):
-    """'walk the camino @camino' → name and tag (no tag: the first word becomes it)."""
-    words = text.split()
-    tags = [w[1:].lower() for w in words if w.startswith("@") and len(w) > 1]
-    name = " ".join(w for w in words if not w.startswith("@"))
-    tag = tags[0] if tags else re.sub(r"[^a-z0-9]", "", (name.split() or ["goal"])[0].lower()) or "goal"
-    return {"name": name, "tag": tag}
-
-def goal_section(opened):
-    """A goal's dot uses the board's colours: the most active section any of its open to-dos is in."""
-    secs = {section(i) for i in opened}
-    return next((s for s in ("now", "next", "blocked", "later") if s in secs), None)
-
-def goal_stats(items, g):
-    """Open to-dos (most pressing first), how many done, and days since the last one was done."""
-    mine = [i for i in items if g["tag"] in i["tags"]]
-    opened = sorted((i for i in mine if i["state"] != "done"), key=auto_key("next"))
-    done = [i for i in mine if i["state"] == "done"]
-    last = max((i.get("done_at", 0) for i in done), default=None)
-    return opened, len(done), (int((time.time() - last) // 86400) if last else None)
-
-
 # ── the brain ─────────────────────────────────────────────────────────
 def parse_due(tok):
     """A due date from the word after ^, or None. Day and day/month always mean the next one still to come."""
@@ -267,11 +228,12 @@ def add_months(d, n):
     y, mo = d.year + y, mo + 1
     return d.replace(year=y, month=mo, day=min(d.day, calendar.monthrange(y, mo)[1]))
 
-def first_due(every):
-    """A new repeating to-do with no date starts today (or on the next of that weekday)."""
-    today = date.today()
-    if every in DAYS: return today + timedelta((DAYS.index(every) - today.weekday()) % 7)
-    return today
+def first_due(every, start=None):
+    """A new repeating to-do with no date starts on `start` (today if not given), or on the next of
+    that weekday from it."""
+    start = start or date.today()
+    if every in DAYS: return start + timedelta((DAYS.index(every) - start.weekday()) % 7)
+    return start
 
 def next_due(every, base, anchor=None):
     """The next date of a repeat after `base`, never today or earlier. Monthly and yearly repeats keep
@@ -298,7 +260,8 @@ def repeat_dates(it, end):
     every, start = it.get("every"), it.get("due")
     if not every or not start: return []
     base = date.fromisoformat(start)
-    if every in DAYS: n, u = 7, "d"
+    if every in DAYS:                                     # on that weekday, even if it was due on another day
+        base += timedelta((DAYS.index(every) - base.weekday() - 1) % 7 + 1 - 7); n, u = 7, "d"
     else: n, u = int(every[:-1]), every[-1]
     day = it.get("anchor") or base.day
     out, k = [], 1
@@ -397,13 +360,12 @@ LABEL = {"now": "working", "next": "next", "blocked": "blocked", "later": "idle"
 KEYS = [                                                  # (group, [(keys, what)]): the keys page and `t help`
     ('move around', [('↑ ↓  j k', 'up / down'), ('PgUp PgDn', 'a page'), ('Home End', 'top / bottom'), ('[ ]', 'previous / next section')]),
     ('status', [('⏎  space', 'done / not done'), ('→', 'into working'), ('←', 'back to the pile'), ('b', 'blocked'), ('1 2 3', 'priority (again to clear)'), ('Tab  ⇧Tab', 'nest / un-nest'), ('⌥↑ ⌥↓', 'move up / down')]),
-    ('add & edit', [('a', 'add'), ('A', 'add inside'), ('e', 'edit'), ('⌫  x', 'drop'), ('u  r', 'undo / redo'), ('/', 'find  (@tag: a tag)')]),
+    ('add & edit', [('a', 'add'), ('A', 'add inside'), ('e', 'edit'), ('⌫', 'drop'), ('u  r', 'undo / redo'), ('/', 'find  (@tag: a tag)')]),
     ('when adding', [('! !! !!!', 'priority'), ('@word', 'tag'), ('^fri ^tom ^3d', 'due'), ('^5 ^5/12 ^5/12/27', 'a date'), ('^eom ^eoy ^eojul', 'end of month / year'), ('*weekly *mon *2w', 'repeats')]),
     ('views', [('t', 'home'), ('f', 'focus'), ('c', 'calendar'), ('w', 'this week  (← →)'), ('?', 'keys'), ('esc', 'back'), ('q', 'quit')]),
     ('in focus', [('↑ ↓', 'pick (the pink bar)'), ('⏎ ← b e', 'as on the board'), ('⌥↑ ⌥↓', 'move up / down'), ('s', 'timer: start / pause'), ('25 then s', 'countdown, in minutes'), ('0', 'reset the timer')]),
     ('in calendar', [('← → ↑ ↓', 'a day / a week'), ('Tab', 'pick a to-do'), ('⏎  space', 'done / not done'), ('⌥ + arrows', 'move the to-do'), ('[ ]', 'month'), ('.', 'today'), ('a', 'add on that day')]),
 ]
-if GOALS_ON: KEYS[4][1].insert(4, ("g", "goals"))
 
 def kids(items, it):
     return [i for i in items if i.get("parent") == it["id"]]
@@ -470,7 +432,7 @@ def hint(it, sec):
     return "  ".join(bits)
 
 
-def week_lines(items, back=0, goals=()):
+def week_lines(items, back=0):
     """The look-back for one week, Monday to Sunday (back=0 this week, 1 last week…): lines of (text, kind) parts."""
     start = date.today() - timedelta(date.today().weekday() + 7 * back); end = start + timedelta(6)
     lo, hi = time.mktime(start.timetuple()), time.mktime((end + timedelta(1)).timetuple())
@@ -485,10 +447,6 @@ def week_lines(items, back=0, goals=()):
         row = []
         for t, n in tags: row += [("@" + t, "tag"), (f" {n}   ", "dim")]
         L.append(row)
-    won = [g["name"] for g in goals if lo <= g.get("done_at", 0) < hi]
-    if won: L.append([("goal achieved: ", "dim"), (" · ".join(won), "done")])
-    moved = [g["name"] for g in goals if g["name"] not in won and any(g["tag"] in i["tags"] for i in done)]
-    if moved: L.append([("goals moved: ", "dim"), (" · ".join(moved), "done")])
     if not done:
         L += [[], [("nothing finished. some weeks are like that.", "dim")]]
     day = None
@@ -641,8 +599,7 @@ def focus_inline(minutes=None):
         ticked.symmetric_difference_update({ids[n]})
     total = (minutes or 0) * 60
     gone, last, paused = 0.0, time.time(), False
-    out, fd = sys.stdout, sys.stdin.fileno()
-    import re                                           # centre the brain over the to-dos, once (it never shifts)
+    out, fd = sys.stdout, sys.stdin.fileno()               # (the brain is centred over the to-dos once: it never shifts)
     widest = max([dw(re.sub(r"\x1b\[[0-9;]*m", "", l)) for l in lines()] or [0])
     pad = " " * max(2, (widest + 2 - dw(LOGO[0])) // 2 - 3)   # a touch left of centre looks centred
     def brain_art(done=False):                          # the twinkling brain, with the time inside it
@@ -748,17 +705,13 @@ class App:
         self.cur, self.top, self.flt, self.msg = 0, 0, "", ""
         self.undo, self.redo = [], []                         # snapshots: back / forward
         self.focus, self.wk = False, None                  # wk: which week the look-back shows
-        goals = load_goals()
-        self.goals_ok = goals is not None                  # a damaged goals file is never written over
-        self.goals, self.gview, self.gcur = goals or [], False, 0
         self.cpick = 0                                     # which of the calendar day's to-dos is picked
         self.fcur = 0                                      # which working to-do is picked in focus
         self.sw_on, self.sw_start, self.sw_acc = False, 0.0, 0.0   # focus stopwatch (s), kept while t is open
         self.sw_total, self.sw_entry, self.sw_rang = None, "", False   # a countdown: minutes typed, then s starts it
-        self.from_goal = None                              # set while looking at one goal's to-dos (← goes back)
         try:                                               # last time's undo history, if nothing changed since
             with open(HISTORY) as f: hist = json.load(f)
-            if hist.get("now") == json.dumps([self.items, self.goals]):
+            if hist.get("now") == json.dumps(self.items):
                 self.undo, self.redo = hist["undo"], hist["redo"]
         except (FileNotFoundError, json.JSONDecodeError, KeyError): pass
         self.cal, self.day = False, date.today()
@@ -804,10 +757,14 @@ class App:
         self.rows = board(self.items, self.flt)
 
     def commit(self):
-        """Save the list (and the undo history), then rebuild the rows."""
+        """Save the list (and the undo history), then rebuild the rows. If the file on disk has become
+        unreadable since (a bad hand edit), nothing is saved over it: the change stays on screen only."""
+        try: load()
+        except Damaged:
+            self.refresh(); self.msg = "your list file can't be read, so brain won't save over it. see the backups folder."
+            return
         save(self.items); self.mtime = mtime(); self.refresh()
-        if GOALS_ON and self.goals_ok: save_goals(self.goals)
-        write_json(HISTORY, {"now": json.dumps([self.items, self.goals]), "undo": self.undo, "redo": self.redo})
+        write_json(HISTORY, {"now": json.dumps(self.items), "undo": self.undo, "redo": self.redo})
 
     def sync(self):
         """If the list changed on disk (t from the shell, another window), take that version first,
@@ -815,7 +772,7 @@ class App:
         if mtime() == self.mtime: return
         here = self.sel()
         try: self.items = load()
-        except Damaged: return                             # leave it: the next save won't happen over it anyway
+        except Damaged: return                             # leave it: commit won't save over it either
         self.mtime, self.undo, self.redo = mtime(), [], []
         self.refresh()
         if here: self.find(here["id"])
@@ -829,14 +786,14 @@ class App:
 
     def snap(self):
         """Remember the board before a change. A new change forgets anything you could redo."""
-        self.undo = (self.undo + [json.dumps([self.items, self.goals])])[-50:]; self.redo = []
+        self.undo = (self.undo + [json.dumps(self.items)])[-50:]; self.redo = []
 
     def step(self, back):
         """u steps back through changes, r steps forward again."""
         src, dst = (self.undo, self.redo) if back else (self.redo, self.undo)
         if not src: self.msg = "nothing to undo." if back else "nothing to redo."; return
         here = self.sel()
-        dst.append(json.dumps([self.items, self.goals])); self.items, self.goals = json.loads(src.pop())
+        dst.append(json.dumps(self.items)); self.items = json.loads(src.pop())
         self.commit(); self.move(0)
         if here: self.find(here["id"])
         self.msg = (f"undone. r to redo." if back else "redone.") + (f"  ({len(src)} more)" if src else "")
@@ -1046,15 +1003,13 @@ class App:
 
         if self.cal: return self.draw_cal(put, h, w)
         if self.wk is not None: return self.draw_week(h, w)
-        if self.gview: return self.draw_goals(h, w)
 
         if self.focus: return self.draw_focus(put, h, w)
 
-        view = h - 4
+        view, y = h - 4, 2
         self.cur = max(0, min(self.cur, len(self.rows) - 1))
         if self.cur < self.top: self.top = self.cur
         if self.cur >= self.top + view: self.top = self.cur - view + 1
-        y = 2
         for n, (kind, sec, x, depth) in enumerate(self.rows[self.top:self.top + view], self.top):
             if kind == "h":
                 put(y, 2, LABEL[sec], C[sec] | curses.A_BOLD); put(y, 3 + len(LABEL[sec]), str(x), C["dim"])
@@ -1089,8 +1044,7 @@ class App:
             for line in ("empty. press a to add, or enjoy it.", "? for all the keys"):
                 put(y, max(2, (w - len(line)) // 2), line, C["dim"]); y += 1
             put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
-        foot = self.msg or ("← goals  a add to it  ⏎ done  → working  e edit  ? all keys" if self.from_goal
-                            else "a add  ⏎ done  → working  e edit  / find  f focus  c cal  w week" + ("  g goals" if GOALS_ON else "") + "  ? keys")
+        foot = self.msg or "a add  ⏎ done  → working  e edit  / find  f focus  c cal  w week  ? keys"
         put(h - 1, 2, foot if self.msg else bar(foot, w), C["accent"] if self.msg else C["dim"])
         s.refresh()
 
@@ -1143,7 +1097,7 @@ class App:
             if hn: self.put_hint(put, y + 1, mid(hn), hn, C["dim"])
             y += 3
         foot = ("s start the countdown  ⌫ fix  esc cancel" if self.sw_entry
-                else "⏎ done  ⌥↑↓ order  s timer  mins+s countdown  t home  c cal  w week  ? keys")
+                else "⏎ done  ⌥↑↓ move  s timer  mins+s countdown  t home  c cal  w week  ? keys")
         put(h - 1, 2, self.msg or bar(foot, w), C["accent"] if self.msg else C["dim"])
         s.refresh()
 
@@ -1208,131 +1162,12 @@ class App:
 
     def draw_week(self, h, w):
         """The look-back: what got done, day by day."""
-        lines = week_lines(self.items, self.wk, self.goals if GOALS_ON else ())
+        lines = week_lines(self.items, self.wk)
         for y, row in enumerate(lines[:h - 4], 2):
             self.put_parts(y, 4, row, w)
         if len(lines) > h - 4: self.scr.addnstr(h - 2, 4, f"… {len(lines) - (h - 4)} more lines", w - 5, self.C["dim"])
         self.scr.addnstr(h - 1, 2, self.msg or bar("← older  → newer  t home  f focus  c cal  ? keys", w), w - 3, self.C["accent"] if self.msg else self.C["dim"])
         self.scr.refresh()
-
-    def goal_order(self):
-        """Goals as shown: the ones you're working towards (your order), then the achieved ones (oldest first)."""
-        active = [g for g in self.goals if not g.get("done_at")]
-        return active + sorted((g for g in self.goals if g.get("done_at")), key=lambda g: g["done_at"])
-
-    def draw_goals(self, h, w):
-        """Each goal, its tag, how it's moving, and the next few to-dos for it; achieved ones underneath."""
-        s, C = self.scr, self.C
-        put = lambda y, x, t, a=0: s.addnstr(y, x, t, max(0, w - x - 1), a) if 2 <= y < h - 1 else None
-        if not self.goals:
-            for n, line in enumerate(("no goals yet.", "", "a  add one, with a tag:  run a marathon @marathon",
-                                      "   every to-do tagged @marathon then counts towards it.")):
-                put(4 + n, 4, line, C["dim"])
-            put(h - 1, 2, self.msg or "a add goal  u undo  t home", C["accent"] if self.msg else C["dim"]); s.refresh(); return
-        order = self.goal_order()
-        self.gcur = max(0, min(self.gcur, len(order) - 1))
-        rows, n_done = [], sum(1 for g in order if g.get("done_at"))   # (index in order, kind, data)
-        for n, g in enumerate(order):
-            opened, done, last = goal_stats(self.items, g)
-            if g.get("done_at"):
-                if n == len(order) - n_done: rows.append((None, "head", n_done))
-                rows.append((n, "won", (g, opened, done)))
-                continue
-            rows.append((n, "goal", (g, opened, done, last)))
-            for i in opened[:3]: rows.append((n, "todo", i))
-            rows.append((n, "gap", None))
-        view = h - 4
-        first = next(k for k, r in enumerate(rows) if r[0] == self.gcur)
-        last_row = max(k for k, r in enumerate(rows) if r[0] == self.gcur)
-        top = getattr(self, "gtop", 0)
-        if first < top: top = first
-        if last_row >= top + view: top = min(first, last_row - view + 1)
-        self.gtop = top
-        y = 2
-        def right(y, g, info, minx):
-            tag = "@" + g["tag"]; x = max(minx, w - len(info) - len(tag) - 5)
-            put(y, x, tag, self.tag_attr(g["tag"])); put(y, x + len(tag) + 2, info, C["dim"])
-        for n, kind, data in rows[top:top + view]:
-            on = n == self.gcur
-            if kind == "head":
-                put(y, 2, "achieved", C["done"] | curses.A_BOLD); put(y, 11, str(data), C["dim"])
-            elif kind == "won":
-                g, opened, done = data
-                put(y, 2, "▍" if on else " ", C["accent"]); put(y, 4, "✓", C["done"])
-                put(y, 6, g["name"], C["dim"] | (curses.A_BOLD if on else 0))
-                info = f"achieved {dmy(date.fromtimestamp(g['done_at']).isoformat())} · {done} to-do{'s' * (done != 1)}"
-                right(y, g, info + (f" · {len(opened)} still open" if opened else ""), 8 + len(g["name"]))
-            elif kind == "goal":
-                g, opened, done, last = data
-                sec = goal_section(opened)                 # same colours as the board's sections
-                mark, attr = ("●", C[sec]) if sec else ("○", C["dim"])
-                put(y, 2, "▍" if on else " ", C["accent"]); put(y, 4, mark, attr)
-                put(y, 6, g["name"], curses.A_BOLD if on else 0)
-                info = f"{len(opened)} open · {done} done" + (f" · last {last}d ago" if last is not None else "")
-                right(y, g, info if opened or done else "nothing on it yet", 8 + len(g["name"]))
-            elif kind == "todo":
-                put(y, 8, "· ", C["next"]); put(y, 10, data["text"], C["dim"])
-                hn = hint(data, section(data)).replace("@" + order[n]["tag"], "").strip()
-                if hn and 12 + len(data["text"]) + len(hn) < w: put(y, w - len(hn) - 3, hn, C["dim"])
-            y += 1
-        foot = "a add goal  A add a to-do  ⏎ achieved  → its to-dos  e edit  ⌫ drop  t home"
-        s.addnstr(h - 1, 2, self.msg or foot, w - 3, C["accent"] if self.msg else C["dim"])
-        s.refresh()
-
-    def goal_keys(self, k):
-        """The board's keys, on goals: a adds one, A a to-do inside it, ⏎ achieved, e edits, ⌫ drops (u undoes)."""
-        order = self.goal_order()
-        g = order[self.gcur] if order and self.gcur < len(order) else None
-        last, page = len(order) - 1, max(1, self.scr.getmaxyx()[0] // 4)
-        follow = lambda: setattr(self, "gcur", self.goal_order().index(g))   # keep the cursor on this goal
-        if k in ("j", curses.KEY_DOWN, "\x0e"): self.gcur = min(last, self.gcur + 1)
-        elif k in ("k", curses.KEY_UP, "\x10"): self.gcur = max(0, self.gcur - 1)
-        elif k in (curses.KEY_NPAGE, "\x04"): self.gcur = min(last, self.gcur + page)
-        elif k in (curses.KEY_PPAGE, "\x15"): self.gcur = max(0, self.gcur - page)
-        elif k == curses.KEY_HOME: self.gcur = 0
-        elif k == curses.KEY_END: self.gcur = max(0, last)
-        elif k in ("u", "r", "\x12"):                      # undo / redo, cursor stays on the same goal
-            gid = g["id"] if g else None; self.step(k == "u")
-            ids = [x["id"] for x in self.goal_order()]
-            if gid in ids: self.gcur = ids.index(gid)
-        elif k in ("a", "o"):
-            t = self.prompt("add goal  ", "")
-            if t and t.strip():
-                ng = parse_goal(t); ng["id"], ng["created"] = uuid.uuid4().hex[:8], time.time()
-                self.snap(); self.goals.append(ng); self.commit(); g = ng; follow()
-                self.msg = f"to-dos tagged @{ng['tag']} now count towards it."
-        elif not g: return
-        elif k in ("MOVE_UP", "MOVE_DOWN"):                # reorder the goals you're working towards
-            j = self.gcur + (-1 if k == "MOVE_UP" else 1)
-            if 0 <= j <= last and not g.get("done_at") and not order[j].get("done_at"):
-                a, b = self.goals.index(g), self.goals.index(order[j])
-                self.snap(); self.goals[a], self.goals[b] = self.goals[b], self.goals[a]
-                self.commit(); follow()
-        elif k in ("A", "O"):
-            t = self.prompt(f"add inside “{g['name'][:30]}”  ", f"@{g['tag']} ", show=True)
-            if t and t.strip():
-                new = parse(t)
-                if g["tag"] not in new["tags"]: new["tags"].append(g["tag"])
-                self.snap(); self.items.append(new); self.commit()
-        elif k == "e":
-            t = self.prompt("edit  ", f"{g['name']} @{g['tag']}")
-            if t and t.strip(): self.snap(); g.update(parse_goal(t)); self.commit()
-        elif k in ("x", "d", "\x7f", "\b", curses.KEY_BACKSPACE, curses.KEY_DC):
-            self.snap(); self.goals.remove(g); self.commit()
-            self.msg = "dropped (its to-dos stay). u to undo."
-        elif k in ("\n", "\r", curses.KEY_ENTER, " "):    # achieved (again: back to working on it)
-            self.snap()
-            if g.get("done_at"):
-                g.pop("done_at"); self.msg = "back to working on it."
-            else:
-                g["done_at"] = time.time(); still = len(goal_stats(self.items, g)[0])
-                self.msg = "✓ achieved." + (f" {still} to-do{'s' * (still != 1)} still open for it." if still else "") + " u to undo."
-            self.commit(); follow()
-        elif k in ("l", curses.KEY_RIGHT):                 # into it: the board, just its open to-dos
-            if not goal_stats(self.items, g)[0]:
-                self.msg = f"nothing open for @{g['tag']}. A to add one."; return
-            self.gview = False; self.flt = "@" + g["tag"]; self.from_goal = g["id"]
-            self.commit(); self.cur = 0; self.move(0)
 
     # ── t welcome ─────────────────────────────────────────────────────
     def welcome(self, demo_terminal=False):
@@ -1373,11 +1208,11 @@ class App:
         cur = [list(l.ljust(W, "\u2800")) for l in LOGO]
         for f in (3, 6, 1, 8, 4, 2, 0):
             if skip: break
-            goal = [l.ljust(W, "\u2800") for l in BRAIN_FRAMES[f]]
-            diff = [(r, c) for r in range(len(LOGO)) for c in range(W) if cur[r][c] != goal[r][c]]
+            want = [l.ljust(W, "\u2800") for l in BRAIN_FRAMES[f]]
+            diff = [(r, c) for r in range(len(LOGO)) for c in range(W) if cur[r][c] != want[r][c]]
             rng.shuffle(diff)
             for part in range(3):
-                for r, c in diff[part::3]: cur[r][c] = goal[r][c]
+                for r, c in diff[part::3]: cur[r][c] = want[r][c]
                 paint(["".join(row) for row in cur]); s.refresh()
                 if wait(0.09) is not None: skip = True; break
         paint(LOGO)
@@ -1506,13 +1341,6 @@ class App:
             k = self.key()                                 # nothing moves on from here: only quitting does
             if k == "q" or (demo and k == "\x1b"): return
 
-    def back_to_goals(self):
-        """From one goal's to-dos back to the goals page, cursor on that goal."""
-        gid, self.from_goal = self.from_goal, None
-        self.flt = ""; self.commit(); self.gview = True
-        ids = [g["id"] for g in self.goal_order()]
-        if gid in ids: self.gcur = ids.index(gid)
-
     def day_todos(self, d):
         """The open to-dos due on day d, most pressing first (the list under the calendar), then any
         repeating to-do whose later repeat falls that day (marked "ghost": shown, not movable), then
@@ -1591,7 +1419,7 @@ class App:
             if k is None or k == curses.KEY_RESIZE: continue   # nothing pressed, or resized: draw again
             if k == "q": return "q"
             if k in ("\x1b", "?"): return
-            if k in ("t", "f", "c", "w") or (k == "g" and GOALS_ON): return k   # a view key: go there
+            if k in ("t", "f", "c", "w"): return k             # a view key: go there
             view = h - 2; last = max(0, len(doc) - view)
             if k in (curses.KEY_DOWN, curses.KEY_RIGHT, "j", "l"): top = min(last, top + 1)
             elif k in (curses.KEY_UP, curses.KEY_LEFT, "k", "h"): top = max(0, top - 1)
@@ -1615,28 +1443,22 @@ class App:
             it = self.sel(); page = max(1, self.scr.getmaxyx()[0] - 6)
             if k == "q": return                            # q quits, whatever page you're on
             if k == "\x1b":                                # esc steps back a page
-                if self.gview: self.gview = False
-                elif self.wk is not None: self.wk = None
+                if self.wk is not None: self.wk = None
                 elif self.focus and self.sw_entry: self.sw_entry = ""   # cancel the minutes being typed
                 elif self.focus: self.focus = False
                 elif self.cal: self.cal = False
-                elif self.from_goal: self.back_to_goals()
                 elif self.flt: self.flt = ""; self.refresh(); self.move(0)
             elif k == curses.KEY_RESIZE: pass
             elif k == "t":                                 # home: the plain board, from anywhere
-                self.focus = self.cal = self.gview = False; self.wk = None; self.from_goal = None
+                self.focus = self.cal = False; self.wk = None
                 if self.flt: self.flt = ""; self.refresh(); self.move(0)
             elif k == "?":
                 then = self.help()
                 if then == "q": return
                 if then: self.pending = then               # t f c w pressed on the keys page: go there
-            elif k == "f": self.focus = not self.focus; self.cal = self.gview = False; self.wk = None; self.fcur = 0
-            elif k == "c": self.cal = not self.cal; self.focus = self.gview = False; self.wk = None
-            elif k == "w": self.wk = None if self.wk is not None else 0; self.focus = self.cal = self.gview = False
-            elif k == "g" and not GOALS_ON: pass             # goals are parked
-            elif k == "g" and self.from_goal and not self.gview: self.back_to_goals(); self.focus = self.cal = False; self.wk = None
-            elif k == "g": self.gview = not self.gview; self.focus = self.cal = False; self.wk = None
-            elif self.gview: self.goal_keys(k)
+            elif k == "f": self.focus = not self.focus; self.cal = False; self.wk = None; self.fcur = 0
+            elif k == "c": self.cal = not self.cal; self.focus = False; self.wk = None
+            elif k == "w": self.wk = None if self.wk is not None else 0; self.focus = self.cal = False
             elif self.wk is not None:
                 if k == curses.KEY_LEFT: self.wk += 1
                 elif k == curses.KEY_RIGHT: self.wk = max(0, self.wk - 1)
@@ -1654,22 +1476,20 @@ class App:
             elif k in ("a", "A"):
                 if k == "A" and not it: continue
                 under = it["id"] if k == "A" else None
-                pre = self.flt + " " if self.from_goal and not under else ""        # in a goal: its tag already there
-                t = self.prompt(f"add inside “{clip(it['text'], 30)}”  " if under else "add  ", pre, show=True)
+                t = self.prompt(f"add inside “{clip(it['text'], 30)}”  " if under else "add  ", show=True)
                 if t and t.strip():
                     self.sync(); new = parse(t)
                     if under: new["parent"] = under
                     self.snap(); self.items.append(new); self.commit(); self.find(new["id"])
             elif k == "/":
                 t = self.prompt("find  ", self.flt)
-                if t is not None: self.flt = t.lower().strip(); self.from_goal = None; self.refresh(); self.cur = 0; self.move(0)
+                if t is not None: self.flt = t.lower().strip(); self.refresh(); self.cur = 0; self.move(0)
             elif k == "u": self.step(True)
             elif k == "r": self.step(False)
             elif it is None: continue
             elif k in (" ", "\n", "\r", curses.KEY_ENTER): self.set_state(it, "done")
             elif k == curses.KEY_RIGHT:
                 if it["state"] != "now": self.set_state(it, "now")
-            elif k == curses.KEY_LEFT and self.from_goal: self.back_to_goals()   # ← out of a goal's to-dos
             elif k == curses.KEY_LEFT:
                 if it["state"] != "open": self.set_state(it, it["state"])   # toggling back = open
             elif k == "b": self.set_state(it, "blocked")
@@ -1677,7 +1497,7 @@ class App:
             elif isinstance(k, str) and len(k) == 1 and k in "123":   # priority (the same number again clears it)
                 self.snap(); it["pri"] = 0 if it["pri"] == int(k) else int(k)
                 self.commit(); self.find(it["id"])
-            elif k in ("x", "\x7f", "\b", curses.KEY_BACKSPACE, curses.KEY_DC):
+            elif k in ("\x7f", "\b", curses.KEY_BACKSPACE, curses.KEY_DC):
                 fam = family(self.items, it)
                 self.snap(); self.items = [i for i in self.items if i not in fam]
                 self.commit(); self.move(0)
@@ -1769,9 +1589,12 @@ class App:
             it = todo[min(self.cpick, len(todo) - 1)]
             if it.get("ghost"):
                 self.msg = f"that's a later repeat. move the next one, on {short_date(it['due'])}."; return
+            if it["state"] == "done":
+                self.msg = "that's ticked off: it stays on the day it was done."; return
             self.snap(); self.day = d + timedelta(step[k]); it["due"] = self.day.isoformat()
             if it["state"] == "now": it["state"] = "open"; it.pop("now_at", None)   # a new day: no longer working
-            self.commit(); self.cpick = self.day_todos(self.day).index(it)
+            self.commit(); moved = self.day_todos(self.day)
+            self.cpick = moved.index(it) if it in moved else 0
             self.msg = f"moved to {short_date(it['due'])}. u to undo."
             return
         if k in (" ", "\n", "\r", curses.KEY_ENTER):      # ⏎ space: done / not done, as on the board
@@ -1807,7 +1630,9 @@ class App:
         elif k == "a":
             t = self.prompt(f"add for {dmy(d.isoformat())}  ", show=True)
             if t and t.strip():
-                self.sync(); new = parse(t); new["due"] = new["due"] or d.isoformat()
+                self.sync(); new = parse(t)
+                if not any(w.startswith("^") and parse_due(w[1:]) for w in t.split()):   # no date typed: that day
+                    new["due"] = (first_due(new["every"], d) if new["every"] else d).isoformat()
                 self.snap(); self.items.append(new); self.commit()
 
 
@@ -1842,7 +1667,7 @@ def main():
             print_board(load())
         elif args[0] == "week" and len(args) <= 2 and (len(args) == 1 or args[1].isdigit()):
             print()
-            for row in week_lines(load(), int(args[1]) if len(args) > 1 else 0, (load_goals() or []) if GOALS_ON else ()):
+            for row in week_lines(load(), int(args[1]) if len(args) > 1 else 0):
                 print("  " + "".join(t for t, _ in row))
             print()
         elif args[0] == "focus" and len(args) <= 2 and (len(args) == 1 or args[1].isdigit()):
@@ -1854,19 +1679,6 @@ def main():
         elif args in (["welcome"], ["welcome", "--terminal"]):   # --terminal: show the Terminal.app question (a demo)
             os.environ.setdefault("ESCDELAY", "25"); load()
             curses.wrapper(lambda s: App(s).welcome(demo_terminal="--terminal" in args))
-        elif args == ["goals"] and not GOALS_ON:
-            print("\n  goals are parked for now.\n")
-        elif args == ["goals"]:
-            items, goals = load(), load_goals() or []
-            if not goals: print("\n  no goals yet. open t and press g, then a to add one.\n")
-            for g in [g for g in goals if not g.get("done_at")]:
-                opened, done, last = goal_stats(items, g)
-                print(f"\n  {g['name']}  @{g['tag']}  ({len(opened)} open, {done} done"
-                      + (f", last {last}d ago)" if last is not None else ")"))
-                for i in opened[:3]: print(f"      · {i['text']}")
-            for g in [g for g in goals if g.get("done_at")]:
-                print(f"\n  ✓ {g['name']}  achieved {dmy(date.fromtimestamp(g['done_at']).isoformat())}")
-            print()
         elif args[0] in ("-h", "--help", "help") and len(args) == 1:
             print(__doc__.strip()); print(keys_text()); print()
         else:

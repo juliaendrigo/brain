@@ -87,7 +87,7 @@ class Keys(unittest.TestCase):
         self.todos(item("trip"), item("pack", parent="trip"))
         self.press(ENTER)
         self.assertEqual({i["state"] for i in self.todos().values()}, {"done"})       # the nest with it
-        self.press("u", "r", "u", "x")                                              # undo history survives a restart
+        self.press("u", "r", "u", "\x7f")                                           # undo history survives a restart; ⌫ drops
         self.assertEqual(self.todos(), {})
         self.press("u")
         self.assertEqual({i["state"] for i in self.todos().values()}, {"open"})
@@ -138,6 +138,16 @@ class Keys(unittest.TestCase):
         self.assertNotIn("rent", saved())                                           # repeat (listed first) can't
         self.press("c", *[RIGHT] * 30, TAB, ENTER)                                  # but the one-off can
         self.assertIn("dentist", saved())
+
+    def test_calendar_add_on_a_day_and_done_stays_put(self):
+        self.todos(item("ran", state="done", done_at=time.time(), due=TODAY.isoformat()))
+        self.press("c", OPT_RIGHT)                                                  # a ticked-off one: stays (no crash)
+        self.assertEqual(self.todos()["ran"]["due"], TODAY.isoformat())
+        later = TODAY + timedelta(3)
+        self.press("c", *[RIGHT] * 3, "a", "bins *weekly" + ENTER, "a", "rent ^tom *monthly" + ENTER)
+        t = self.todos()
+        self.assertEqual(t["bins"]["due"], later.isoformat())                       # a repeat starts on the picked day
+        self.assertEqual(t["rent"]["due"], (TODAY + timedelta(1)).isoformat())       # unless a date was typed
 
     def test_focus_in_the_shell(self):
         self.todos(item("essay", state="now"))
