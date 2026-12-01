@@ -313,11 +313,18 @@ def preview(text):
     out += [(f"{w}?", "late") for w in unread(text)]      # ^wedding, ^31/11: say so instead of quietly keeping it
     return out
 
-def bar(text, w):
-    """A bottom bar that fits the window: hints drop from just before the last one ('? keys'), which stays."""
-    parts = text.split("  ")
-    while len("  ".join(parts)) > w - 3 and len(parts) > 2: del parts[-2]
-    return "  ".join(parts)
+NAV = [("t", "home"), ("f", "focus"), ("c", "cal"), ("w", "week"), ("?", "keys")]
+
+def nav_bar(hints, page, w):
+    """The bottom bar, as (x, text, kind) pieces: this page's few keys on the left ("hint"), every page on
+    the right ("nav", or "here" for this one). A narrow window drops the hints first, then pages from the left."""
+    pages = [(f"{k} {n}", "here" if n == page else "nav") for k, n in NAV]
+    while pages and sum(len(t) + 2 for t, _ in pages) - 2 > w - 4: pages.pop(0)
+    x = max(2, w - (sum(len(t) + 2 for t, _ in pages) - 2) - 3)
+    out = [(2, hints, "hint")] if hints and 2 + len(hints) + 4 <= x else []
+    for t, kind in pages:
+        out.append((x, t, kind)); x += len(t) + 2
+    return out
 
 def dw(text):
     """How many columns text takes on screen: wide characters (emoji, CJK) take two."""
@@ -1044,9 +1051,15 @@ class App:
             for line in ("empty. press a to add, or enjoy it.", "? for all the keys"):
                 put(y, max(2, (w - len(line)) // 2), line, C["dim"]); y += 1
             put(y + 1, max(2, (w - len(self.quote)) // 2), self.quote, C["dim"] | ITALIC)
-        foot = self.msg or "a add  ⏎ done  → working  e edit  / find  f focus  c cal  w week  ? keys"
-        put(h - 1, 2, foot if self.msg else bar(foot, w), C["accent"] if self.msg else C["dim"])
+        self.foot(h, w, "a add  e edit  → working  / find", "home")
         s.refresh()
+
+    def foot(self, h, w, hints, page):
+        """The bottom bar (nav_bar), or a message in its place while there is one."""
+        if self.msg: self.scr.addnstr(h - 1, 2, self.msg, w - 3, self.C["accent"]); return
+        colour = {"hint": self.C["dim"], "nav": self.C["dim"], "here": self.C["pink"] | curses.A_BOLD}
+        for x, text, kind in nav_bar(hints, page, w):
+            if x < w - 1: self.scr.addnstr(h - 1, x, text, w - x - 1, colour[kind])
 
     def focus_list(self):
         """What focus shows: the working to-dos in their order, or (if none) the top of next."""
@@ -1096,9 +1109,8 @@ class App:
             hn = hint(i, "now")
             if hn: self.put_hint(put, y + 1, mid(hn), hn, C["dim"])
             y += 3
-        foot = ("s start the countdown  ⌫ fix  esc cancel" if self.sw_entry
-                else "⏎ done  ⌥↑↓ move  s timer  mins+s countdown  t home  c cal  w week  ? keys")
-        put(h - 1, 2, self.msg or bar(foot, w), C["accent"] if self.msg else C["dim"])
+        if self.sw_entry and not self.msg: put(h - 1, 2, "s start the countdown  ⌫ fix  esc cancel", C["dim"])
+        else: self.foot(h, w, "s timer  25 s countdown", "focus")
         s.refresh()
 
     def draw_cal(self, put, h, w):
@@ -1156,8 +1168,7 @@ class App:
             put(y, left, mark, mark_c)
             put(y, left + 2, ("!" * i["pri"] + " " if hot and not done else "") + i["text"],
                 (C["dim"] if ahead or done else C["pri"] if hot else 0) | (curses.A_BOLD if n == self.cpick else 0)); y += 1
-        foot = "←→↑↓ day  tab pick  ⏎ done  ⌥←→↑↓ move  [ ] month  t home  f focus  w week  ? keys"
-        put(h - 1, 2, self.msg or bar(foot, w), C["accent"] if self.msg else C["dim"])
+        self.foot(h, w, "tab pick  ⌥ move  [ ] month", "cal")
         self.scr.refresh()
 
     def draw_week(self, h, w):
@@ -1166,7 +1177,7 @@ class App:
         for y, row in enumerate(lines[:h - 4], 2):
             self.put_parts(y, 4, row, w)
         if len(lines) > h - 4: self.scr.addnstr(h - 2, 4, f"… {len(lines) - (h - 4)} more lines", w - 5, self.C["dim"])
-        self.scr.addnstr(h - 1, 2, self.msg or bar("← older  → newer  t home  f focus  c cal  ? keys", w), w - 3, self.C["accent"] if self.msg else self.C["dim"])
+        self.foot(h, w, "← older  → newer", "week")
         self.scr.refresh()
 
     # ── t welcome ─────────────────────────────────────────────────────

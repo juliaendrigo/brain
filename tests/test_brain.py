@@ -124,7 +124,14 @@ class Dates(unittest.TestCase):
     def test_text_width(self):
         self.assertEqual(brain.clip("hello world", 6), "hello…")
         self.assertEqual(brain.clip("日本語テキスト", 5), "日本…")          # wide characters count double
-        self.assertEqual(brain.bar("a  b  c  ? keys", 12), "a  ? keys")
+        wide = brain.nav_bar("a add", "cal", 80)                                   # keys left, every page right
+        self.assertEqual(wide[0], (2, "a add", "hint"))
+        self.assertEqual([t for _, t, _ in wide[1:]], ["t home", "f focus", "c cal", "w week", "? keys"])
+        self.assertEqual([k for _, t, k in wide if t == "c cal"], ["here"])
+        self.assertEqual(wide[-1][0] + len("? keys"), 80 - 3)                     # flush right
+        narrow = brain.nav_bar("a add", "home", 30)                               # narrow: the keys go first
+        self.assertNotIn("hint", [k for _, _, k in narrow])
+        self.assertTrue(all(x + len(t) <= 30 for x, t, _ in narrow))
 
 
 class Logo(unittest.TestCase):
