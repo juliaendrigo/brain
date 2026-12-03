@@ -19,7 +19,7 @@ When adding (anywhere in the text):
   ^eom ^eoy ^eojul           end of this month / year / a named month
   *daily *weekly *monthly *yearly *mon *2w   repeats: ticking it off makes the next one
 """
-import calendar, collections, curses, json, os, random, re, shutil, signal, sys, tempfile, time, unicodedata, uuid, zlib
+import atexit, calendar, collections, curses, json, os, random, re, shutil, signal, sys, tempfile, time, unicodedata, uuid, zlib
 from datetime import date, timedelta
 
 DB = os.path.expanduser("~/.local/share/brain/todos.json")
@@ -681,6 +681,19 @@ def print_board(items):
 class Resized(Exception):
     """The window changed size while t was waiting for a key."""
 
+# what brain's 256-colour numbers should look like: gruvbox's exact colours
+GRUVBOX = {235: "282828", 223: "ebdbb2", 250: "bdae93", 245: "928374", 175: "d3869b", 208: "fe8019", 167: "fb4934",
+           142: "b8bb26", 108: "8ec07c", 214: "fabd2f", 66: "458588", 72: "689d6a", 106: "98971a", 172: "d79921",
+           132: "b16286", 166: "d65d0e", 109: "83a598"}
+
+def exact_colours(colours):
+    """Some terminal themes redraw all 256 colours to match themselves (Rex's do). So tell the terminal what
+    ours are while we're open, and give it its own back on the way out. Terminals that can't do this ignore it."""
+    if not sys.stdout.isatty(): return
+    def send(codes): sys.stdout.write(f"\x1b]{codes}\x1b\\"); sys.stdout.flush()
+    send("4;" + ";".join(f"{n};rgb:{c[:2]}/{c[2:4]}/{c[4:]}" for n, c in colours.items()))
+    atexit.register(send, "104;" + ";".join(map(str, colours)))
+
 class Canvas:
     """The screen, painted in gruvbox's own background, with plain text in its text colour.
     (curses' own bkgd() would do this, but macOS's old ncurses mixes it into every colour, turning
@@ -739,6 +752,7 @@ class App:
                 # grey hints, aqua next (yellow priority is pair 20)
                 pal = [175, 208, 167, 142, 245, 108, 175]
                 bg, fg = 235, 223                                      # gruvbox bg0 #282828, fg #ebdbb2
+                exact_colours(GRUVBOX)
             else:
                 pal = [5, 4, 1, 2, dim, 6, 5]
                 bg, fg = -1, -1                                        # few colours: the terminal's own

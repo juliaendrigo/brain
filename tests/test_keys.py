@@ -52,6 +52,7 @@ class Keys(unittest.TestCase):
         else:
             os.kill(pid, 9); os.waitpid(pid, 0); self.fail("brain didn't quit on q")
         self.assertNotIn(b"Traceback", out, out.decode(errors="replace")[-2000:])
+        return out
 
     def test_add_edit_cancel_complete(self):
         self.todos(item("seed", tags=["family"]))
@@ -153,6 +154,12 @@ class Keys(unittest.TestCase):
         self.todos(item("essay", state="now"))
         self.press("1", args=["focus"])
         self.assertEqual(self.todos()["essay"]["state"], "done")
+
+    def test_exact_colours_and_the_terminals_own_back_after(self):
+        self.todos(item("a"))
+        out = self.press()
+        self.assertIn(b"\x1b]4;235;rgb:28/28/28;", out)                             # gruvbox, whatever the theme
+        self.assertGreater(out.rfind(b"\x1b]104;235;"), out.rfind(b"\x1b]4;"))        # handed back on the way out
 
     def test_every_page_and_a_tiny_window(self):
         self.todos(item("a", due=TODAY.isoformat()), item("b", state="done", done_at=time.time()))
